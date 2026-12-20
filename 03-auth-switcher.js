@@ -1,6 +1,37 @@
 // =========================================================================
 // 03-auth-switcher.js - Google One-Tap, Android Bridge, Account Switcher & Auth
 // =========================================================================
+function _zynqraGetAuth() {
+    if (typeof auth !== 'undefined' && auth) return auth;
+    if (window.auth) return window.auth;
+    if (typeof firebase !== 'undefined' && typeof firebase.auth === 'function') return firebase.auth();
+    return null;
+}
+
+function _zynqraGetDb() {
+    if (typeof db !== 'undefined' && db) return db;
+    if (window.db) return window.db;
+    if (typeof firebase !== 'undefined' && typeof firebase.firestore === 'function') return firebase.firestore();
+    return null;
+}
+
+function _zynqraSanitizeProfilePayload(rawObj) {
+    const blocked = new Set([
+        'isBanned',
+        'adminRestricted',
+        'verified',
+        'strikes',
+        'monetizationOverride',
+        'role',
+        'isAdmin'
+    ]);
+    const clean = {};
+    Object.keys(rawObj || {}).forEach((k) => {
+        if (!blocked.has(k)) clean[k] = rawObj[k];
+    });
+    return clean;
+}
+
 function _zynqraSyncCurrentUserRef(userObj) {
     currentUser = userObj;
     window.currentUser = userObj;
@@ -12,7 +43,8 @@ function _zynqraVerifySessionIntegrity(firebaseUser) {
 }
 
 function _zynqraGetActiveAvatarAndName() {
-    const liveAuthUser = firebase.auth?.()?.currentUser || null;
+    const authInst = _zynqraGetAuth();
+    const liveAuthUser = authInst?.currentUser || null;
     const activeUser = (liveAuthUser && currentUser) ? currentUser : null;
     if (!activeUser) return null;
 
@@ -39,7 +71,8 @@ function _zynqraGetActiveAvatarAndName() {
 }
 
 window.syncProfileAvatarEverywhere = function (newAvatarUrl, newName = null) {
-    const liveAuthUser = firebase.auth?.()?.currentUser;
+    const authInst = _zynqraGetAuth();
+    const liveAuthUser = authInst?.currentUser;
     if (!liveAuthUser || !currentUser) return;
 
     const safeAv = safeUrl(newAvatarUrl, currentUser.avatar);
@@ -68,26 +101,26 @@ function _zynqraEnsureAuthModal() {
 
     modal = document.createElement('div');
     modal.id = 'zynqraAuthModal';
-    modal.className = 'fixed inset-0 z-[999] hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4';
+    modal.className = 'fixed inset-0 z-[9999] hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4';
     modal.style.display = 'none';
     modal.onclick = (e) => {
         if (e.target === modal) window.closeZynqraAuthModal();
     };
 
     modal.innerHTML = `
-        <div class="w-full max-w-sm bg-[#0b1220] border border-white/15 rounded-3xl p-6 shadow-2xl space-y-5 relative text-white">
-            <button id="zynqraAuthCloseBtn" type="button" onclick="window.closeZynqraAuthModal()" aria-label="Close" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 flex items-center justify-center absolute top-4 right-4 cursor-pointer">
+        <div class="w-full max-w-sm bg-[#0b1220] border border-white/15 rounded-3xl p-6 shadow-2xl space-y-5 relative text-white" onclick="event.stopPropagation()">
+            <button id="zynqraAuthCloseBtn" type="button" aria-label="Close" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 flex items-center justify-center absolute top-4 right-4 cursor-pointer">
                 <i class="fa-solid fa-xmark"></i>
             </button>
 
             <div class="text-center space-y-1 pt-1">
                 <h3 class="text-2xl font-black tracking-[0.2em] text-cyan-300">ZYNQRA</h3>
-                <p id="zynqraAuthSubtitle" class="text-xs text-gray-300">Sign in or create your global account</p>
+                <p id="zynqraAuthSubtitle" class="text-xs text-gray-300">Sign in to your Zynqra account</p>
             </div>
 
-            <button type="button" onclick="window.zynqraAuthModalGoogle()" class="w-full py-3 px-4 rounded-2xl bg-white hover:bg-gray-100 text-gray-950 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-lg cursor-pointer transition">
+            <button id="zynqraGoogleBtn" type="button" onclick="window.zynqraAuthModalGoogle()" class="w-full py-3 px-4 rounded-2xl bg-white hover:bg-gray-100 text-gray-950 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-lg cursor-pointer transition">
                 <i class="fa-brands fa-google text-red-500 text-base"></i>
-                <span>Continue with Google (1-Click)</span>
+                <span>Continue with Google</span>
             </button>
 
             <div class="flex items-center gap-3 text-[11px] text-gray-400 uppercase tracking-wider">
@@ -124,6 +157,30 @@ function _zynqraEnsureAuthModal() {
     `;
 
     document.body.appendChild(modal);
+
+    const closeBtn = modal.querySelector('#zynqraAuthCloseBtn');
+    if (closeBtn) {
+        closeBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            window.closeZynqraAuthModal();
+        });
+    }
+
+    const googleBtn = modal.querySelector('#zynqraGoogleBtn');
+    if (googleBtn) {
+        googleBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            window.zynqraAuthModalGoogle();
+        });
+    }
+
+    const loginTab = modal.querySelector('#zynqraAuthTabLogin');
+    const signupTab = modal.querySelector('#zynqraAuthTabSignup');
+    if (loginTab) loginTab.addEventListener('click', () => window.setZynqraAuthMode('login'));
+    if (signupTab) signupTab.addEventListener('click', () => window.setZynqraAuthMode('signup'));
+
     return modal;
 }
 
@@ -134,7 +191,8 @@ window.openZynqraAuthModal = function (mode = 'login') {
     window.setZynqraAuthMode(mode);
     modal.classList.remove('hidden');
     modal.classList.add('flex');
-    modal.style.display = 'flex';
+    modal.style.setProperty('display', 'flex', 'important');
+    modal.style.pointerEvents = 'auto';
 };
 
 window.closeZynqraAuthModal = function () {
@@ -142,7 +200,8 @@ window.closeZynqraAuthModal = function () {
     if (modal) {
         modal.classList.add('hidden');
         modal.classList.remove('flex');
-        modal.style.display = 'none';
+        modal.style.setProperty('display', 'none', 'important');
+        modal.style.pointerEvents = 'none';
     }
 };
 
@@ -164,6 +223,7 @@ window.setZynqraAuthMode = function (mode) {
     if (nameInput) {
         nameInput.classList.toggle('hidden', !isSignup);
         nameInput.required = isSignup;
+        if (!isSignup) nameInput.value = '';
     }
     if (passInput) passInput.setAttribute('autocomplete', isSignup ? 'new-password' : 'current-password');
     if (submitBtn) submitBtn.textContent = isSignup ? 'Create Account' : 'Login Now';
@@ -171,13 +231,22 @@ window.setZynqraAuthMode = function (mode) {
 };
 
 window.zynqraAuthModalGoogle = async function () {
-    window.closeZynqraAuthModal();
-    await signInWithGoogleAuthentic({ prompt: 'select_account' });
+    const result = await signInWithGoogleAuthentic({ prompt: 'select_account' });
+    if (result && result.user) {
+        window.closeZynqraAuthModal();
+    }
 };
 
 window.submitZynqraEmailAuth = async function (e) {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (typeof checkRateLimit === 'function' && !checkRateLimit(1200)) return;
+
+    const authInst = _zynqraGetAuth();
+    const dbInst = _zynqraGetDb();
+    if (!authInst) {
+        showToast('Authentication service unavailable. Please refresh.', 'error');
+        return;
+    }
 
     const email = String(document.getElementById('zynqraAuthEmailInput')?.value || '').trim().toLowerCase();
     const password = String(document.getElementById('zynqraAuthPasswordInput')?.value || '');
@@ -193,38 +262,61 @@ window.submitZynqraEmailAuth = async function (e) {
 
     try {
         if (window._zynqraAuthMode === 'signup') {
-            const cred = await auth.createUserWithEmailAndPassword(email, password);
-            const cleanName = sanitizeHTML(fullName || email.split('@')[0]);
+            if (!fullName) {
+                showToast('Please enter your Full Name.', 'error');
+                return;
+            }
+            const cred = await authInst.createUserWithEmailAndPassword(email, password);
+            const cleanName = sanitizeHTML(fullName.slice(0, 80));
             if (cred?.user) {
                 await cred.user.updateProfile({ displayName: cleanName }).catch(() => {});
                 await cred.user.sendEmailVerification().catch(() => {});
-                await db.collection('users').doc(email).set({
-                    name: cleanName,
-                    email,
-                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                }, { merge: true }).catch(() => {});
+                if (dbInst) {
+                    const avatarDefault = `https://ui-avatars.com/api/?name=${encodeURIComponent(cleanName)}&background=0f172a&color=00f2fe`;
+                    const payload = _zynqraSanitizeProfilePayload({
+                        name: cleanName,
+                        email,
+                        avatar: avatarDefault,
+                        bio: 'Welcome to my Zynqra channel!',
+                        channels: [{
+                            id: 'primary',
+                            name: cleanName,
+                            handle: `@${email.split('@')[0]}`,
+                            avatar: avatarDefault,
+                            subscribersCount: 0
+                        }],
+                        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                    });
+                    await dbInst.collection('users').doc(email).set(payload, { merge: true }).catch(() => {});
+                }
             }
-            showToast('Account created! Verification email sent.');
+            showToast('Account created! You can now sign in with your email & password.');
         } else {
-            await auth.signInWithEmailAndPassword(email, password);
+            await authInst.signInWithEmailAndPassword(email, password);
             showToast('Signed in successfully!');
         }
         window.closeZynqraAuthModal();
     } catch (err) {
-        showToast('Authentication failed: ' + sanitizeHTML(err.message || 'Please try again'), 'error');
+        const code = err?.code || '';
+        const friendly = code === 'auth/email-already-in-use'
+            ? 'This email is already registered. Switch to Login.'
+            : (err?.message || 'Please try again');
+        showToast('Authentication failed: ' + sanitizeHTML(friendly), 'error');
     } finally {
         if (submitBtn) submitBtn.disabled = false;
     }
 };
 
 window.zynqraResetPassword = async function () {
+    const authInst = _zynqraGetAuth();
+    if (!authInst) return;
     const email = String(document.getElementById('zynqraAuthEmailInput')?.value || '').trim().toLowerCase();
     if (!email || !email.includes('@')) {
         showToast('Enter your email address first.', 'error');
         return;
     }
     try {
-        await auth.sendPasswordResetEmail(email);
+        await authInst.sendPasswordResetEmail(email);
         showToast('Password reset link sent to your email.');
     } catch (err) {
         showToast('Reset failed: ' + sanitizeHTML(err.message || 'Please try again'), 'error');
@@ -240,10 +332,11 @@ function _zynqraHideOrReplaceEverySignInGate(avatarUrl, displayName) {
         const wrap = document.createElement('button');
         wrap.type = 'button';
         wrap.onclick = (e) => toggleAccountSwitcherDropdown(e);
-        wrap.className = 'flex items-center space-x-1.5 bg-[#222222] hover:bg-[#2c2c2c] border border-brand-cyan/70 px-2.5 py-1 rounded-full shadow-lg transition cursor-pointer';
+        wrap.className = 'flex items-center space-x-1.5 bg-[#1b222c] hover:bg-[#242d3a] border border-emerald-400/70 px-2.5 py-1 rounded-full shadow-lg transition cursor-pointer';
         wrap.innerHTML = `
-            <img src="${escapeAttr(safeAv)}" alt="Profile" class="w-6 h-6 rounded-full object-cover border border-brand-cyan">
+            <img src="${escapeAttr(safeAv)}" alt="Profile" class="w-6 h-6 rounded-full object-cover border border-emerald-400">
             <span class="text-xs font-bold text-white hidden sm:inline max-w-[90px] truncate">${shortName}</span>
+            <i class="fa-solid fa-chevron-down text-[10px] text-gray-300"></i>
         `;
         btn.replaceWith(wrap);
     });
@@ -272,12 +365,14 @@ function _zynqraStartAuthGateObserver() {
 }
 
 function setupAndroidAndGoogleOneTapBridge() {
+    const authInst = _zynqraGetAuth();
     window.ZynqraAndroidAuth = {
         signInWithIdToken: async function (idToken, accessToken = null) {
             try {
                 if (!idToken) throw new Error('Missing Google ID token from Android');
+                if (!authInst) throw new Error('Auth service unavailable');
                 const credential = firebase.auth.GoogleAuthProvider.credential(idToken, accessToken);
-                const result = await auth.signInWithCredential(credential);
+                const result = await authInst.signInWithCredential(credential);
                 if (result && result.user) {
                     showToast('Signed in as ' + sanitizeHTML(result.user.displayName || result.user.email) + '!');
                 }
@@ -300,7 +395,7 @@ function setupAndroidAndGoogleOneTapBridge() {
         }
     };
 
-    if (window.google && window.google.accounts && window.google.accounts.id && !firebase.auth().currentUser) {
+    if (window.google && window.google.accounts && window.google.accounts.id && !authInst?.currentUser) {
         try {
             window.google.accounts.id.initialize({
                 client_id: GOOGLE_WEB_CLIENT_ID,
@@ -373,8 +468,11 @@ function updateAccountSwitcherUI() {
         if (authContainer) {
             authContainer.innerHTML = `
                 <div class="flex items-center space-x-2 relative">
-                    <div id="userProfileHeader" class="flex items-center space-x-2 cursor-pointer bg-[#222222] hover:bg-[#2c2c2c] border ${isIncognitoMode ? 'border-amber-400' : 'border-brand-cyan/70'} px-2.5 py-1 rounded-full shadow-lg transition" onclick="toggleAccountSwitcherDropdown(event)">
-                        <img src="${escapeAttr(activeDisplayAvatar)}" alt="Profile" class="w-7 h-7 rounded-full object-cover border border-brand-cyan">
+                    <div id="userProfileHeader" class="flex items-center space-x-2 cursor-pointer bg-[#1b222c] hover:bg-[#242d3a] border ${isIncognitoMode ? 'border-amber-400' : 'border-emerald-400/80'} px-2.5 py-1 rounded-full shadow-lg transition" onclick="toggleAccountSwitcherDropdown(event)">
+                        <div class="relative">
+                            <img src="${escapeAttr(activeDisplayAvatar)}" alt="Profile" class="w-7 h-7 rounded-full object-cover border border-emerald-400">
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 border border-[#1b222c] absolute -bottom-0.5 -right-0.5"></span>
+                        </div>
                         <span class="text-xs font-bold ${isIncognitoMode ? 'text-amber-300' : 'text-white'} hidden sm:inline max-w-[95px] truncate">${sanitizeHTML(String(activeDisplayName).split(' ')[0])}</span>
                         <i class="fa-solid fa-chevron-down text-[10px] text-gray-300"></i>
                     </div>
@@ -464,7 +562,7 @@ function updateAccountSwitcherUI() {
     } else {
         if (sidebarAvatar) sidebarAvatar.src = 'https://ui-avatars.com/api/?name=Guest&background=181818&color=00f2fe';
         if (sidebarName) sidebarName.innerText = 'Guest User';
-        if (sidebarEmail) sidebarEmail.innerText = 'Watch freely • 1-Tap Google Sign-In';
+        if (sidebarEmail) sidebarEmail.innerText = 'Watch freely • Google Sign-In';
 
         if (authContainer) {
             authContainer.innerHTML = `
@@ -478,8 +576,9 @@ function updateAccountSwitcherUI() {
 }
 
 window.selectUserBrandChannel = function (channelId) {
-    if (!currentUser || !firebase.auth?.()?.currentUser) return;
-    const cleanEmail = String(firebase.auth().currentUser.email || currentUser.email).toLowerCase().trim();
+    const authInst = _zynqraGetAuth();
+    if (!currentUser || !authInst?.currentUser) return;
+    const cleanEmail = String(authInst.currentUser.email || currentUser.email).toLowerCase().trim();
     isIncognitoMode = false;
     localStorage.setItem('zynqra_incognito_mode', 'false');
     localStorage.setItem(`zynqra_active_channel_${cleanEmail}`, channelId);
@@ -500,7 +599,9 @@ window.toggleIncognitoViewerMode = function () {
 };
 
 window.openCreateBrandChannelModal = async function () {
-    const activeAuthUser = firebase.auth().currentUser;
+    const authInst = _zynqraGetAuth();
+    const dbInst = _zynqraGetDb();
+    const activeAuthUser = authInst?.currentUser;
     if (!activeAuthUser || !currentUser) {
         window.openZynqraAuthModal('signup');
         return;
@@ -535,7 +636,9 @@ window.openCreateBrandChannelModal = async function () {
         }];
 
     existingChannels.push(newChannel);
-    await db.collection("users").doc(cleanEmail).set({ channels: existingChannels }, { merge: true });
+    if (dbInst) {
+        await dbInst.collection("users").doc(cleanEmail).set({ channels: existingChannels }, { merge: true });
+    }
     currentUser.channels = existingChannels;
     _zynqraSyncCurrentUserRef(currentUser);
     localStorage.setItem(`zynqra_active_channel_${cleanEmail}`, newChannel.id);
@@ -546,7 +649,8 @@ window.openCreateBrandChannelModal = async function () {
 
 window.toggleAccountSwitcherDropdown = function (e) {
     if (e) e.stopPropagation();
-    if (!firebase.auth?.()?.currentUser || !currentUser) {
+    const authInst = _zynqraGetAuth();
+    if (!authInst?.currentUser || !currentUser) {
         window.openZynqraAuthModal('login');
         return;
     }
@@ -566,7 +670,14 @@ window.addEventListener('keydown', (e) => {
 });
 
 async function signInWithGoogleAuthentic(customParams = null) {
+    if (typeof checkRateLimit === 'function' && !checkRateLimit(1000)) return;
     if (!customParams && window.ZynqraAndroidAuth && window.ZynqraAndroidAuth.triggerNativeGooglePicker()) {
+        return;
+    }
+
+    const authInst = _zynqraGetAuth();
+    if (!authInst) {
+        showToast('Google Sign-In unavailable. Please refresh.', 'error');
         return;
     }
 
@@ -574,12 +685,11 @@ async function signInWithGoogleAuthentic(customParams = null) {
     provider.addScope('email');
     provider.addScope('profile');
 
-    if (customParams && typeof customParams === 'object') {
-        provider.setCustomParameters(customParams);
-    }
+    const params = { prompt: 'select_account', ...(customParams && typeof customParams === 'object' ? customParams : {}) };
+    provider.setCustomParameters(params);
 
     try {
-        const result = await auth.signInWithPopup(provider);
+        const result = await authInst.signInWithPopup(provider);
         if (result && result.user) {
             showToast('Successfully signed in as ' + sanitizeHTML(result.user.displayName || result.user.email) + '!');
         }
@@ -589,10 +699,12 @@ async function signInWithGoogleAuthentic(customParams = null) {
         if (
             code === 'auth/popup-blocked' ||
             code === 'auth/cancelled-popup-request' ||
-            code === 'auth/operation-not-supported-in-this-environment'
+            code === 'auth/operation-not-supported-in-this-environment' ||
+            code === 'auth/web-storage-unsupported' ||
+            code === 'auth/network-request-failed'
         ) {
             showToast('Opening Google Account selector...');
-            await auth.signInWithRedirect(provider);
+            await authInst.signInWithRedirect(provider);
         } else if (code !== 'auth/popup-closed-by-user') {
             showToast('Google Sign-In failed: ' + sanitizeHTML(error.message || 'Please try again'), 'error');
         }
@@ -611,10 +723,12 @@ window.switchAccountUser = function (email) {
 };
 
 window.logoutCurrentAccount = function () {
+    const authInst = _zynqraGetAuth();
     if (window.ZynqraLiveEngine?.isBroadcasting) {
         window.ZynqraLiveEngine.stopBroadcast();
     }
-    auth.signOut().then(() => {
+    if (!authInst) return;
+    authInst.signOut().then(() => {
         _zynqraSyncCurrentUserRef(null);
         activeChannelContext = null;
         showToast('Signed out successfully!');
@@ -623,7 +737,11 @@ window.logoutCurrentAccount = function () {
 };
 
 function setupFirebaseAuthState() {
-    auth.getRedirectResult().then((result) => {
+    const authInst = _zynqraGetAuth();
+    const dbInst = _zynqraGetDb();
+    if (!authInst) return;
+
+    authInst.getRedirectResult().then((result) => {
         if (result && result.user) {
             showToast('Successfully signed in as ' + sanitizeHTML(result.user.displayName || result.user.email) + '!');
         }
@@ -633,7 +751,7 @@ function setupFirebaseAuthState() {
         }
     });
 
-    auth.onAuthStateChanged(async (user) => {
+    authInst.onAuthStateChanged(async (user) => {
         if (unsubscribeUserBanListener) {
             unsubscribeUserBanListener();
             unsubscribeUserBanListener = null;
@@ -641,9 +759,11 @@ function setupFirebaseAuthState() {
 
         if (user && _zynqraVerifySessionIntegrity(user)) {
             const cleanEmail = String(user.email).toLowerCase().trim();
-            const userRef = db.collection("users").doc(cleanEmail);
-            const doc = await userRef.get();
-            const verifiedFollowers = await verifyAndSyncAuthenticFollowers(cleanEmail);
+            const userRef = dbInst ? dbInst.collection("users").doc(cleanEmail) : null;
+            const doc = userRef ? await userRef.get() : { exists: false };
+            const verifiedFollowers = typeof verifyAndSyncAuthenticFollowers === 'function'
+                ? await verifyAndSyncAuthenticFollowers(cleanEmail)
+                : 0;
 
             if (doc.exists) {
                 const existingData = doc.data() || {};
@@ -657,7 +777,7 @@ function setupFirebaseAuthState() {
                     subs: verifiedFollowers
                 };
                 _zynqraSyncCurrentUserRef(syncedUser);
-                if (!existingData.name || !existingData.avatar) {
+                if (userRef && (!existingData.name || !existingData.avatar)) {
                     await userRef.set({
                         name: currentUser.name,
                         avatar: currentUser.avatar,
@@ -692,27 +812,31 @@ function setupFirebaseAuthState() {
                     }]
                 };
                 _zynqraSyncCurrentUserRef(newUser);
-                await userRef.set(newUser, { merge: true });
+                if (userRef) {
+                    await userRef.set(_zynqraSanitizeProfilePayload(newUser), { merge: true }).catch(() => {});
+                }
             }
 
-            unsubscribeUserBanListener = userRef.onSnapshot((liveSnap) => {
-                if (!liveSnap.exists) return;
-                const updatedAdminData = liveSnap.data() || {};
-                const wasBanned = Boolean(currentUser?.isBanned || currentUser?.adminRestricted);
-                _zynqraSyncCurrentUserRef({ ...currentUser, ...updatedAdminData });
-                const isNowBanned = Boolean(updatedAdminData.isBanned || updatedAdminData.adminRestricted);
-                if (!wasBanned && isNowBanned) {
-                    showToast('Your Zynqra account was restricted by Admin.', 'error');
-                    if (window.ZynqraLiveEngine?.isBroadcasting) {
-                        window.ZynqraLiveEngine.stopBroadcast();
+            if (userRef) {
+                unsubscribeUserBanListener = userRef.onSnapshot((liveSnap) => {
+                    if (!liveSnap.exists) return;
+                    const updatedAdminData = liveSnap.data() || {};
+                    const wasBanned = Boolean(currentUser?.isBanned || currentUser?.adminRestricted);
+                    _zynqraSyncCurrentUserRef({ ...currentUser, ...updatedAdminData });
+                    const isNowBanned = Boolean(updatedAdminData.isBanned || updatedAdminData.adminRestricted);
+                    if (!wasBanned && isNowBanned) {
+                        showToast('Your Zynqra account was restricted by Admin.', 'error');
+                        if (window.ZynqraLiveEngine?.isBroadcasting) {
+                            window.ZynqraLiveEngine.stopBroadcast();
+                        }
                     }
-                }
-                updateAccountSwitcherUI();
-                const profilePage = document.getElementById('page-profile');
-                if (profilePage && !profilePage.classList.contains('hidden')) {
-                    renderAdminRestrictionBanner(profilePage, currentUser);
-                }
-            }, () => {});
+                    updateAccountSwitcherUI();
+                    const profilePage = document.getElementById('page-profile');
+                    if (profilePage && !profilePage.classList.contains('hidden')) {
+                        renderAdminRestrictionBanner(profilePage, currentUser);
+                    }
+                }, () => {});
+            }
 
             setupOnlinePresence(user);
             initializeAppUI();
@@ -737,6 +861,7 @@ function setupFirebaseAuthState() {
 }
 
 function setupGoogleAuth() {
+    const authInst = _zynqraGetAuth();
     document.addEventListener('click', (e) => {
         if (e.target.closest('#googleLoginBtn') || e.target.closest('[data-google-login]')) {
             e.preventDefault();
@@ -745,12 +870,12 @@ function setupGoogleAuth() {
     });
 
     const logoutBtn = document.getElementById('logoutSidebarBtn');
-    if (logoutBtn) {
+    if (logoutBtn && authInst) {
         logoutBtn.onclick = () => {
             if (window.ZynqraLiveEngine?.isBroadcasting) {
                 window.ZynqraLiveEngine.stopBroadcast();
             }
-            auth.signOut().then(() => {
+            authInst.signOut().then(() => {
                 _zynqraSyncCurrentUserRef(null);
                 showToast('Logged out successfully!');
                 window.location.reload();
