@@ -64,7 +64,7 @@
 
     function _writeSessionCache(list) {
         try {
-            sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), list: list.slice(0, 120) }));
+            sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), list: list.slice(0, 150) }));
         } catch (e) {}
     }
 
@@ -88,6 +88,27 @@
                 });
             }
         };
+
+        const authUser = _getAuth()?.currentUser;
+        if (authUser?.email) {
+            const ae = _norm(authUser.email);
+            pushItem(
+                ae,
+                window.currentUser?.name || authUser.displayName || localStorage.getItem(`zynqra_name_${ae}`) || ae.split('@')[0],
+                window.currentUser?.avatar || localStorage.getItem(`zynqra_avatar_${ae}`) || authUser.photoURL,
+                window.currentUser?.bio || 'Zynqra Creator'
+            );
+        }
+
+        try {
+            const saved = JSON.parse(localStorage.getItem('zynqra_saved_accounts') || '[]');
+            if (Array.isArray(saved)) {
+                saved.forEach(acc => {
+                    if (acc?.email) pushItem(acc.email, acc.name, acc.avatar, '');
+                });
+            }
+        } catch (e) {}
+
         vids.forEach(v => pushItem(
             v.uploaderEmail || v.userEmail || v.email,
             v.uploaderName || v.channelName,
@@ -127,7 +148,7 @@
                 });
             }
 
-            const checkList = _creatorsCache.slice(0, 40);
+            const checkList = _creatorsCache.slice(0, 60);
             await Promise.all(checkList.map(async (u) => {
                 if (!u.email || u.email === me) return;
                 const d = await dbInst.collection('users').doc(u.email).collection('followers').doc(me).get().catch(() => null);
@@ -137,15 +158,26 @@
     }
 
     function _ensureDirectoryContainer() {
-        let page = document.getElementById('page-creators') || document.getElementById('page-creators-views');
+        let page = document.getElementById('zynqraCreatorsOverlay');
         if (!page) {
-            const main = document.querySelector('main') || document.body;
             page = document.createElement('section');
-            page.id = 'page-creators';
-            page.className = 'hidden w-full min-h-screen bg-[#0b0f17] text-white pb-24';
-            main.appendChild(page);
+            page.id = 'zynqraCreatorsOverlay';
+            page.className = 'hidden fixed inset-0 z-[9990] w-full h-full overflow-y-auto bg-[#0b0f17] text-white pb-24';
+            document.body.appendChild(page);
         }
         return page;
+    }
+
+    function _hideDuplicateLegacyCreatorBoxes() {
+        document.querySelectorAll('#page-creators, #page-creators-views').forEach(el => {
+            if (el.id !== 'zynqraCreatorsOverlay') el.classList.add('hidden');
+        });
+        document.querySelectorAll('input[placeholder*="Search creators" i]').forEach(inp => {
+            if (inp.id !== 'zynqraCreatorSearchInput') {
+                const box = inp.closest('section, div.p-4, div.rounded-2xl, div.space-y-4');
+                if (box && !box.closest('#zynqraCreatorsOverlay')) box.style.display = 'none';
+            }
+        });
     }
 
     function _renderDirectoryCards() {
@@ -182,7 +214,7 @@
 
             return `
                 <div class="bg-[#121824] border border-white/10 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-cyan-400/40 transition">
-                    <div class="flex items-center gap-3 cursor-pointer" onclick="window.openExternalProfileByEmail('${u.email}')">
+                    <div class="flex items-center gap-3 cursor-pointer" onclick="window.closeCreatorsDirectoryPage(); window.openExternalProfileByEmail('${u.email}')">
                         <img src="${_safeImg(u.avatar, u.name)}" alt="${_safeText(u.name)}" loading="lazy" class="w-12 h-12 rounded-full object-cover border border-emerald-400/60 shrink-0">
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-1.5">
@@ -204,7 +236,7 @@
                             </button>
                         </div>
                     ` : `
-                        <button type="button" onclick="switchPage('profile')" class="w-full py-2 rounded-xl text-xs font-bold bg-white/10 text-cyan-300 cursor-pointer">
+                        <button type="button" onclick="window.closeCreatorsDirectoryPage(); switchPage('profile')" class="w-full py-2 rounded-xl text-xs font-bold bg-white/10 text-cyan-300 cursor-pointer">
                             View My Channel
                         </button>
                     `}
@@ -213,27 +245,46 @@
         }).join('');
     }
 
+    function _updateFilterTabsUI() {
+        const page = _ensureDirectoryContainer();
+        page.querySelectorAll('.zynqra-dir-tab').forEach(btn => {
+            const f = btn.getAttribute('data-dir-filter');
+            const active = f === _activeFilter;
+            btn.className = `zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${active ? 'bg-cyan-400 text-black' : 'bg-white/10 text-gray-200'}`;
+        });
+    }
+
     function _renderDirectoryShell() {
         const page = _ensureDirectoryContainer();
+        if (document.getElementById('zynqraCreatorsList')) {
+            _updateFilterTabsUI();
+            return;
+        }
+
         page.innerHTML = `
             <div class="max-w-5xl mx-auto px-4 pt-4 space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                        <h2 class="text-lg font-black text-white flex items-center gap-2">
-                            <i class="fa-solid fa-users text-cyan-400"></i> Creators & Profile Views
-                        </h2>
-                        <p class="text-xs text-gray-400">Instant search, follow back, and message requests</p>
+                    <div class="flex items-center gap-2.5">
+                        <button type="button" onclick="window.closeCreatorsDirectoryPage()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0">
+                            <i class="fa-solid fa-arrow-left text-sm"></i>
+                        </button>
+                        <div>
+                            <h2 class="text-lg font-black text-white flex items-center gap-2">
+                                <i class="fa-solid fa-users text-cyan-400"></i> Creators & Profile Views
+                            </h2>
+                            <p class="text-xs text-gray-400">Instant search, follow back, and message requests</p>
+                        </div>
                     </div>
                     <div class="relative w-full sm:w-72">
                         <i class="fa-solid fa-magnifying-glass text-gray-400 text-xs absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-                        <input id="zynqraCreatorSearchInput" type="search" value="${_safeText(_searchQuery)}" placeholder="Search name, @handle, email..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-[#121824] border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400">
+                        <input id="zynqraCreatorSearchInput" type="search" autocomplete="off" placeholder="Search name, @handle, email..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-[#121824] border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400">
                     </div>
                 </div>
 
                 <div class="flex items-center gap-2 overflow-x-auto pb-1">
-                    <button type="button" data-dir-filter="all" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${_activeFilter === 'all' ? 'bg-cyan-400 text-black' : 'bg-white/10 text-gray-200'}">All Creators</button>
-                    <button type="button" data-dir-filter="followers" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${_activeFilter === 'followers' ? 'bg-cyan-400 text-black' : 'bg-white/10 text-gray-200'}">Follow Back</button>
-                    <button type="button" data-dir-filter="following" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${_activeFilter === 'following' ? 'bg-cyan-400 text-black' : 'bg-white/10 text-gray-200'}">Following</button>
+                    <button type="button" data-dir-filter="all" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-cyan-400 text-black">All Creators</button>
+                    <button type="button" data-dir-filter="followers" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-white/10 text-gray-200">Follow Back</button>
+                    <button type="button" data-dir-filter="following" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer bg-white/10 text-gray-200">Following</button>
                 </div>
 
                 <div id="zynqraCreatorsList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
@@ -242,6 +293,7 @@
 
         const input = document.getElementById('zynqraCreatorSearchInput');
         if (input) {
+            input.value = _searchQuery;
             input.addEventListener('input', (e) => {
                 _searchQuery = e.target.value || '';
                 _renderDirectoryCards();
@@ -251,25 +303,24 @@
         page.querySelectorAll('.zynqra-dir-tab').forEach(btn => {
             btn.addEventListener('click', () => {
                 _activeFilter = btn.getAttribute('data-dir-filter') || 'all';
-                _renderDirectoryShell();
+                _updateFilterTabsUI();
                 _renderDirectoryCards();
             });
         });
     }
 
     async function loadCreatorsDirectory(forceRefresh = false) {
+        _hideDuplicateLegacyCreatorBoxes();
         _renderDirectoryShell();
 
         const cached = !forceRefresh ? _readSessionCache() : null;
+        const map = new Map();
         if (cached && cached.length) {
-            _creatorsCache = cached;
-            _renderDirectoryCards();
-        } else {
-            const map = new Map();
-            _mergeFallbackCreators(map);
-            _creatorsCache = Array.from(map.values());
-            _renderDirectoryCards();
+            cached.forEach(u => { if (u?.email) map.set(_norm(u.email), u); });
         }
+        _mergeFallbackCreators(map);
+        _creatorsCache = Array.from(map.values());
+        _renderDirectoryCards();
 
         const dbInst = _getDb();
         if (!dbInst) return;
@@ -279,14 +330,14 @@
             _dirUnsub = null;
         }
 
-        _dirUnsub = dbInst.collection('users').limit(120).onSnapshot(async (snap) => {
-            const map = new Map();
+        _dirUnsub = dbInst.collection('users').limit(150).onSnapshot(async (snap) => {
+            const liveMap = new Map();
             snap.forEach(doc => {
                 const d = doc.data() || {};
                 const email = _norm(d.email || doc.id);
                 if (!email || !email.includes('@')) return;
                 const name = d.name || email.split('@')[0];
-                map.set(email, {
+                liveMap.set(email, {
                     email,
                     name,
                     handle: d.handle || '@' + email.split('@')[0],
@@ -297,8 +348,8 @@
                     verified: Boolean(d.verified)
                 });
             });
-            _mergeFallbackCreators(map);
-            _creatorsCache = Array.from(map.values());
+            _mergeFallbackCreators(liveMap);
+            _creatorsCache = Array.from(liveMap.values());
             _writeSessionCache(_creatorsCache);
             await _syncSocialSets();
             _renderDirectoryCards();
@@ -339,14 +390,24 @@
         }
     };
 
+    window.closeCreatorsDirectoryPage = function () {
+        const page = document.getElementById('zynqraCreatorsOverlay');
+        if (page) page.classList.add('hidden');
+    };
+
     window.openCreatorsDirectoryPage = function () {
         const page = _ensureDirectoryContainer();
-        document.querySelectorAll('[id^="page-"]').forEach(el => {
-            if (el.id.startsWith('page-')) el.classList.add('hidden');
-        });
         page.classList.remove('hidden');
         loadCreatorsDirectory(false);
     };
+
+    // Hide overlay when navigating to Home/Shorts/Profile/Messenger/etc.
+    document.addEventListener('click', (e) => {
+        const navItem = e.target.closest('[onclick*="switchPage"], #bottomNavHome, #bottomNavShorts, #bottomNavProfile, #bottomNavMessenger, [data-page]');
+        if (navItem && !navItem.closest('#zynqraCreatorsOverlay')) {
+            window.closeCreatorsDirectoryPage();
+        }
+    }, true);
 
     // Global Profile Click Interceptor for Videos, Shorts & Messenger
     document.addEventListener('click', (e) => {
@@ -361,6 +422,7 @@
         if (typeof window.openExternalProfileByEmail === 'function') {
             e.preventDefault();
             e.stopPropagation();
+            window.closeCreatorsDirectoryPage();
             window.openExternalProfileByEmail(email);
         }
     }, true);
@@ -368,15 +430,14 @@
     // Hook into sidebar / header "Creators & Profile Views" triggers
     document.addEventListener('click', (e) => {
         const btn = e.target.closest('a, button, div');
-        if (!btn) return;
+        if (!btn || btn.closest('#zynqraCreatorsOverlay')) return;
         const txt = (btn.textContent || '').trim().toLowerCase();
         if (txt === 'creators & profile views' || btn.id === 'navCreatorsBtn' || btn.hasAttribute('data-creators-nav')) {
             e.preventDefault();
+            e.stopPropagation();
             window.openCreatorsDirectoryPage();
         }
     });
 
     window.loadCreatorsDirectory = loadCreatorsDirectory;
 })();
-
-
