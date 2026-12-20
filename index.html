@@ -3,21 +3,21 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>ZYNQRA - Secure Global Video, Live & Post Platform</title>
+    <title>Zynqra - World's 1st Secure Global Video, Live & Post Platform</title>
     <link rel="manifest" href="manifest.webmanifest">
     <meta name="theme-color" content="#0f0f0f">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: wss: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://www.gstatic.com https://cdnjs.cloudflare.com https://download.agora.io https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; img-src * data: blob:; media-src * data: blob:; connect-src * wss: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none';">
 
-    <script src="https://cdn.tailwindcss.com" crossorigin="anonymous"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
 
     <!-- Firebase SDKs -->
-    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" crossorigin="anonymous"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" crossorigin="anonymous"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js" crossorigin="anonymous"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js" crossorigin="anonymous"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
 
     <!-- Agora Web RTC SDK for Real-time Live Streaming -->
-    <script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.22.0.js" crossorigin="anonymous"></script>
+    <script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.22.0.js"></script>
 
     <!-- External Secure Cloudflare Config File -->
     <script src="config.js"></script>
@@ -35,10 +35,10 @@
             }
         }
     </script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
-    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Orbitron:wght@700;800;900&family=Roboto:wght@400;500;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Roboto:wght@400;500;700&display=swap');
         html, body { 
             font-family: 'Roboto', 'Inter', sans-serif; 
             background-color: #0f0f0f; 
@@ -48,14 +48,6 @@
             -webkit-tap-highlight-color: transparent; 
             margin: 0; 
             padding: 0; 
-        }
-        .zynqra-pro-wordmark {
-            font-family: 'Orbitron', 'Inter', sans-serif;
-            letter-spacing: 0.18em;
-            background: linear-gradient(90deg, #00f2fe 0%, #ffffff 48%, #ff0033 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            text-shadow: 0 0 22px rgba(0, 242, 254, 0.25);
         }
         ::-webkit-scrollbar { width: 4px; height: 4px; }
         ::-webkit-scrollbar-track { background: #0f0f0f; }
@@ -98,9 +90,9 @@
             top: 0; left: 0; right: 0; bottom: 0;
         }
         .smooth-transition { transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
-        #splashScreen { transition: opacity 0.25s ease-out; }
+        #splashScreen { transition: opacity 0.5s ease-in-out; }
 
-        /* Edge-to-Edge Stabilized Pro Creator Studio */
+        /* Edge-to-Edge Stabilized Pro Creator Studio (No Bouncing / No Card Borders) */
         .studio-shell {
             width: 100%;
             height: calc(100dvh - 128px);
@@ -181,7 +173,7 @@
 </head>
 <body class="bg-dark-900 text-gray-100 antialiased selection:bg-brand-red selection:text-white text-xs">
 
-    <!-- Splash Screen (Spinning Entry Icon Preserved & Fast Transition) -->
+    <!-- Splash Screen -->
     <div id="splashScreen" class="fixed inset-0 bg-[#0f0f0f] z-50 flex flex-col items-center justify-center space-y-4">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" class="w-28 h-28 sm:w-36 sm:h-36">
           <defs>
@@ -218,18 +210,38 @@
             </g>
           </g>
         </svg>
-        <span class="zynqra-pro-wordmark font-black text-lg sm:text-xl">ZYNQRA</span>
+        <span class="font-black text-base sm:text-lg tracking-widest bg-gradient-to-r from-brand-cyan to-brand-red bg-clip-text text-transparent">ZYNQRA</span>
     </div>
 
-    <!-- Top Header Navbar -->
+    <!-- Top Header Navbar (Red LIVE button removed; all creation/live is in Creator Studio) -->
     <header id="topHeaderNavbar" class="fixed top-0 left-0 right-0 h-16 bg-dark-900/95 backdrop-blur-xl border-b border-dark-800 z-40 flex items-center justify-between px-3 sm:px-6 pt-[env(safe-area-inset-top)]">
-        <div class="flex items-center space-x-2.5 sm:space-x-3.5">
-            <button id="hamburgerBtn" type="button" aria-label="Menu" class="p-2.5 hover:bg-dark-700/70 rounded-full text-gray-200 transition smooth-transition cursor-pointer">
-                <i class="fa-solid fa-bars text-base"></i>
-            </button>
-            <a href="#" id="logoHome" class="flex items-center group select-none">
-                <span class="zynqra-pro-wordmark font-black text-base sm:text-xl">ZYNQRA</span>
-                <span class="ml-1.5 w-1.5 h-1.5 rounded-full bg-brand-cyan shadow-[0_0_8px_#00f2fe]"></span>
+        <div class="flex items-center space-x-2 sm:space-x-3">
+            <button id="hamburgerBtn" class="p-2 hover:bg-dark-700/60 rounded-full text-gray-300 transition smooth-transition cursor-pointer"><i class="fa-solid fa-bars text-base"></i></button>
+            <a href="#" id="logoHome" class="flex items-center space-x-2 group">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" class="w-8 h-8 sm:w-9 sm:h-9" style="border-radius: 25px; background: radial-gradient(circle at center, #181818 0%, #0f0f0f 100%);">
+                  <defs>
+                    <linearGradient id="neonGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#00f2fe" stop-opacity="1" />
+                      <stop offset="100%" stop-color="#ff0033" stop-opacity="1" />
+                    </linearGradient>
+                    <filter id="neonGlow" x="-50%" y="-50%" width="200%" height="200%">
+                      <feGaussianBlur in="SourceGraphic" stdDeviation="15" result="blur1" />
+                      <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur2" />
+                      <feMerge>
+                        <feMergeNode in="blur1" />
+                        <feMergeNode in="blur2" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                  </defs>
+                  <rect x="20" y="20" width="472" height="472" rx="95" fill="none" stroke="url(#neonGradient)" stroke-width="8" filter="url(#neonGlow)" opacity="0.9" />
+                  <g transform="translate(110, 160) scale(0.6)" filter="url(#neonGlow)">
+                    <circle cx="150" cy="150" r="100" stroke="#00f2fe" stroke-width="25" fill="none" stroke-linecap="round"/>
+                    <path d="M 230 150 Q 256 150, 280 180 L 320 230" stroke="url(#neonGradient)" stroke-width="20" fill="none" stroke-linecap="round"/>
+                    <path d="M 320 70 L 450 150 L 320 230 Z" stroke="#ff0033" stroke-width="25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+                  </g>
+                </svg>
+                <span class="font-black text-sm sm:text-base tracking-wider bg-gradient-to-r from-brand-cyan to-brand-red bg-clip-text text-transparent">ZYNQRA</span>
             </a>
         </div>
 
@@ -242,6 +254,7 @@
         </div>
 
         <div class="flex items-center space-x-2 sm:space-x-3">
+            <!-- Appears once tasks are met or monetization is unlocked/approved -->
             <button id="headerMonetizationBtn" onclick="if(window.switchPage) window.switchPage('monetization')" class="hidden bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 px-2.5 py-1.5 rounded-full text-[10px] font-bold flex items-center space-x-1 cursor-pointer transition" title="Monetization">
                 <i class="fa-solid fa-sack-dollar text-[10px]"></i>
                 <span>Monetization</span>
@@ -280,11 +293,8 @@
         <div id="mobileSearchSuggestions" class="mt-2 bg-dark-800 rounded-2xl shadow-2xl hidden max-h-60 overflow-y-auto"></div>
     </div>
 
-    <!-- Sidebar Backdrop -->
-    <div id="sidebarBackdrop" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-30 hidden md:hidden"></div>
-
-    <!-- Compact Left Sidebar with Authentic Account Switcher & Settings Safety Hub -->
-    <aside id="sidebar" class="fixed left-0 top-16 bottom-16 w-60 bg-dark-900/98 backdrop-blur-xl border-r border-dark-800 z-40 transform -translate-x-full md:translate-x-0 transition-transform duration-200 flex flex-col p-2.5 overflow-y-auto shadow-2xl">
+    <!-- Compact Left Sidebar with Authentic Account Switcher Integration -->
+    <aside id="sidebar" class="fixed left-0 top-16 bottom-16 w-60 bg-dark-900/98 backdrop-blur-xl border-r border-dark-800 z-40 transform -translate-x-full transition-transform duration-300 flex flex-col p-2.5 overflow-y-auto shadow-2xl">
         <!-- Authentic Account Switcher Box -->
         <div id="accountSwitcherBox" class="bg-dark-800 rounded-2xl p-3 mb-2.5 relative space-y-2">
             <div class="text-[9px] font-bold uppercase tracking-wider text-gray-400">Active Account</div>
@@ -325,13 +335,6 @@
                 <div class="flex items-center space-x-2.5"><i class="fa-solid fa-sack-dollar w-4 text-yellow-400"></i> <span>Monetization Hub</span></div>
                 <span id="sidebarMonetizationBadge" class="hidden text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">Monetization</span>
             </a>
-
-            <!-- Settings, Copyright, Safety & Ad Center inside Hamburger Menu -->
-            <a href="#" data-page="settings" id="sidebarSettingsLink" class="nav-link flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-dark-700/60 text-gray-200 font-semibold transition smooth-transition">
-                <div class="flex items-center space-x-2.5"><i class="fa-solid fa-gear w-4 text-brand-cyan"></i> <span>Settings, Copyright & Ads</span></div>
-                <span id="sidebarCopyrightBadge" class="hidden text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-red-500 text-white">0</span>
-            </a>
-
             <div class="border-t border-dark-800 my-2 pt-2 space-y-1">
                 <a href="https://sadhinahmed718-oss.github.io/Zynqra-privacy-policy/" target="_blank" rel="noopener noreferrer" class="flex items-center space-x-2.5 px-3 py-2.5 rounded-xl hover:bg-dark-700/60 text-gray-400 text-[11px]"><i class="fa-solid fa-shield-halved w-4"></i> <span>Privacy & Terms</span></a>
                 <button id="logoutSidebarBtn" class="w-full text-left flex items-center space-x-2.5 px-3 py-2.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 text-red-400 font-bold transition cursor-pointer"><i class="fa-solid fa-right-from-bracket w-4"></i> <span>Sign Out</span></button>
@@ -339,7 +342,7 @@
         </nav>
     </aside>
 
-    <!-- Main Content wrapper -->
+    <!-- Main Content wrapper (Full-Width Edge-to-Edge) -->
     <main id="mainContainer" class="pt-16 pl-0 md:pl-60 pr-0 transition-all duration-300 min-h-screen pb-20 w-full">
         <div class="edge-feed-container w-full">
         
@@ -355,6 +358,7 @@
                     <div class="px-4 py-3 space-y-3 bg-dark-900">
                         <div class="flex items-start justify-between gap-2">
                             <h3 id="inlineVideoTitle" class="font-bold text-white text-sm sm:text-base">Video Title</h3>
+                            <!-- Owner Quick Edit Button -->
                             <button id="inlineOwnerEditBtn" class="hidden bg-dark-800 hover:bg-dark-700 text-brand-cyan px-3 py-1.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer">
                                 <i class="fa-solid fa-pen-to-square mr-1"></i> Edit
                             </button>
@@ -363,7 +367,7 @@
                         <div class="text-[11px] text-gray-400 font-medium" id="inlineVideoViewsDate">0 views • 2026</div>
 
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-dark-800 pb-3">
-                            <div class="flex items-center space-x-3 cursor-pointer" id="inlineCreatorClick" onclick="if(window.activeVideo && window.activeVideo.creatorEmail) openExternalProfile(window.activeVideo.creatorEmail)">
+                            <div class="flex items-center space-x-3 cursor-pointer" id="inlineCreatorClick" onclick="if(window.activeVideo) openExternalProfile(window.activeVideo.creatorEmail)">
                                 <img id="inlineCreatorAvatar" src="" class="w-10 h-10 rounded-full object-cover">
                                 <div>
                                     <div class="flex items-center space-x-1.5">
@@ -377,8 +381,6 @@
                                 <button id="inlineLikeBtn" class="bg-dark-800 hover:bg-dark-700 px-3.5 py-2 rounded-full font-semibold flex items-center space-x-1.5 cursor-pointer text-xs shrink-0"><i class="fa-solid fa-thumbs-up text-brand-cyan"></i> <span id="inlineLikeCount">0</span></button>
                                 <button id="openCommentsModalBtn" class="bg-dark-800 hover:bg-dark-700 px-3.5 py-2 rounded-full font-semibold flex items-center space-x-1.5 cursor-pointer text-xs shrink-0"><i class="fa-solid fa-comments text-brand-cyan"></i> <span id="inlineCommentCountBadge">0</span></button>
                                 <button id="inlineFollowBtn" class="bg-white text-dark-900 px-4 py-2 rounded-full font-bold hover:bg-gray-200 transition text-xs cursor-pointer shrink-0">Follow</button>
-                                <button id="inlineCopyrightClaimBtn" class="bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 px-3.5 py-2 rounded-full cursor-pointer text-xs font-bold shrink-0"><i class="fa-solid fa-copyright"></i> Copyright</button>
-                                <button id="inlineReport18Btn" class="bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 px-3.5 py-2 rounded-full cursor-pointer text-xs font-bold shrink-0"><i class="fa-solid fa-triangle-exclamation"></i> Report 18+</button>
                                 <button id="inlineSavePlaylistBtn" class="bg-dark-800 hover:bg-dark-700 px-3.5 py-2 rounded-full cursor-pointer text-xs font-semibold shrink-0"><i class="fa-solid fa-list-ul text-purple-400"></i> Playlist</button>
                                 <button id="inlineShareBtn" class="bg-dark-800 hover:bg-dark-700 px-3.5 py-2 rounded-full cursor-pointer text-xs font-semibold shrink-0"><i class="fa-solid fa-share text-emerald-400"></i> Share</button>
                                 <button id="inlineDownloadBtn" class="bg-dark-800 hover:bg-dark-700 px-3.5 py-2 rounded-full cursor-pointer text-xs font-semibold shrink-0"><i class="fa-solid fa-download text-brand-cyan"></i> Save</button>
@@ -408,9 +410,6 @@
                         <button type="button" data-category="music" class="category-chip bg-dark-800 hover:bg-dark-700 text-gray-200 px-3.5 py-1.5 rounded-lg shrink-0 transition cursor-pointer">Music</button>
                         <button type="button" data-category="tech" class="category-chip bg-dark-800 hover:bg-dark-700 text-gray-200 px-3.5 py-1.5 rounded-lg shrink-0 transition cursor-pointer">Tech</button>
                     </div>
-
-                    <!-- Approved Sponsored Ads Banner Strip -->
-                    <div id="homeApprovedAdsContainer" class="hidden w-full max-w-4xl mx-auto px-3 space-y-2"></div>
 
                     <!-- Active Live Streams Strip -->
                     <div id="homeLiveStreamsSection" class="w-full px-3 space-y-2 hidden">
@@ -469,6 +468,7 @@
                         </div>
 
                         <div class="flex-1 flex flex-col overflow-y-auto">
+                            <!-- File Upload / Drag & Drop -->
                             <div class="drop-zone" id="dropZone">
                                 <div class="text-3xl mb-2" id="modeIcon">🎬</div>
                                 <h3 class="text-sm font-bold text-white mb-1" id="dropHeading">Select a video from gallery</h3>
@@ -504,7 +504,7 @@
                                 </div>
                             </div>
 
-                            <!-- Built-in Camera Recorder -->
+                            <!-- Built-in Camera Recorder (For Short & Live Preview) -->
                             <div class="camera-box" id="cameraBox">
                                 <span class="rec-timer" id="recTimer">00:00</span>
                                 <video id="cameraFeed" autoplay playsinline muted></video>
@@ -708,183 +708,6 @@
                 </div>
             </section>
 
-            <!-- SETTINGS, COPYRIGHT, SAFETY & AD HUB -->
-            <section id="page-settings" class="page-view hidden w-full max-w-3xl mx-auto px-4 py-4 space-y-5 pb-24">
-                <div class="flex items-center justify-between border-b border-dark-800 pb-3">
-                    <div>
-                        <h2 class="text-base font-black text-white flex items-center gap-2">
-                            <i class="fa-solid fa-gear text-brand-cyan"></i> Settings, Safety &amp; Ad Center
-                        </h2>
-                        <p class="text-[11px] text-gray-400 mt-0.5">Direct Cloud Sync • Copyright Case Chat, 18+ Protection &amp; Ad Campaigns</p>
-                    </div>
-                    <span id="userStrikeCountPill" class="bg-dark-800 border border-dark-700 text-gray-200 px-3 py-1 rounded-full text-[11px] font-bold">
-                        Strikes: 0 / 6
-                    </span>
-                </div>
-
-                <!-- Sub-navigation Tabs inside Settings -->
-                <div class="flex items-center space-x-2 overflow-x-auto hide-scrollbar">
-                    <button type="button" data-settings-tab="copyright" class="settings-tab-btn bg-white text-dark-900 px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer">
-                        <i class="fa-solid fa-copyright mr-1"></i> Copyright &amp; Case Chat
-                    </button>
-                    <button type="button" data-settings-tab="ads" class="settings-tab-btn bg-dark-800 text-gray-200 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 cursor-pointer">
-                        <i class="fa-solid fa-bullhorn mr-1 text-amber-400"></i> Promote / Give Ad
-                    </button>
-                    <button type="button" data-settings-tab="safety" class="settings-tab-btn bg-dark-800 text-gray-200 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 cursor-pointer">
-                        <i class="fa-solid fa-shield-halved mr-1 text-emerald-400"></i> Report 18+ &amp; Cloud Rules
-                    </button>
-                </div>
-
-                <!-- TAB 1: COPYRIGHT CLAIM & TWO-PARTY CASE CHAT -->
-                <div id="settingsTab-copyright" class="settings-tab-panel space-y-4">
-                    <div class="bg-dark-800 border border-dark-700/80 rounded-2xl p-4 space-y-3">
-                        <div class="flex items-center justify-between">
-                            <h3 class="text-xs font-bold text-white flex items-center gap-2">
-                                <i class="fa-solid fa-scale-balanced text-amber-400"></i> Submit Copyright Claim (Direct Firestore Sync)
-                            </h3>
-                            <span class="text-[10px] text-gray-400">5–6 Strikes = Account Review</span>
-                        </div>
-                        <p class="text-[11px] text-gray-400">
-                            If someone uploaded your video or external content without permission, submit a Copyright Claim. A direct Case Chat opens immediately between you and the uploader.
-                        </p>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <input type="text" id="copyrightVideoIdInput" placeholder="Copied Video Link or Video ID..." class="input-field">
-                            <input type="email" id="copyrightUploaderEmailInput" placeholder="Uploader Email (if known)..." class="input-field">
-                        </div>
-                        <input type="text" id="copyrightOriginalProofInput" placeholder="Your Original Video Link (https://...)..." class="input-field">
-                        <textarea id="copyrightReasonInput" rows="2" placeholder="Describe your copyright claim message..." class="input-field resize-none"></textarea>
-                        <button type="button" id="submitCopyrightClaimBtn" class="w-full bg-amber-500 hover:bg-amber-400 text-dark-950 font-bold py-2.5 rounded-xl text-xs cursor-pointer transition">
-                            Send Copyright Notice &amp; Open Case Chat
-                        </button>
-                    </div>
-
-                    <!-- Active Copyright Cases & Two-Person Direct Messaging -->
-                    <div class="bg-dark-800 border border-dark-700/80 rounded-2xl p-4 space-y-3">
-                        <h3 class="text-xs font-bold text-white flex items-center gap-2">
-                            <i class="fa-solid fa-comments text-brand-cyan"></i> Active Copyright Case Chats (2-Party Discussion)
-                        </h3>
-                        <div id="copyrightCasesList" class="space-y-2 max-h-56 overflow-y-auto">
-                            <div class="text-center py-4 text-gray-400 text-[11px]">No active copyright cases yet.</div>
-                        </div>
-
-                        <!-- Interactive Two-Party Case Chat Box -->
-                        <div id="copyrightCaseChatBox" class="hidden bg-dark-900 border border-dark-700 rounded-2xl p-3 space-y-2.5">
-                            <div class="flex items-center justify-between border-b border-dark-800 pb-2">
-                                <div>
-                                    <div id="activeCaseChatTitle" class="text-xs font-bold text-white">Copyright Case Chat</div>
-                                    <div id="activeCaseChatSubtitle" class="text-[10px] text-brand-cyan">Claimant &amp; Uploader Direct Chat</div>
-                                </div>
-                                <button type="button" id="closeCaseChatBtn" class="text-gray-400 hover:text-white p-1 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
-                            </div>
-                            <div id="copyrightCaseMessagesContainer" class="h-44 overflow-y-auto space-y-2 p-1 flex flex-col"></div>
-                            <div class="flex items-center gap-2 pt-1">
-                                <input type="text" id="copyrightCaseMsgInput" placeholder="Write message to resolve copyright issue..." class="flex-1 bg-dark-800 rounded-full px-3.5 py-2 text-white text-xs outline-none">
-                                <button type="button" id="sendCopyrightCaseMsgBtn" class="bg-brand-cyan hover:bg-cyan-400 text-dark-900 font-bold px-4 py-2 rounded-full text-xs cursor-pointer">Send</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- TAB 2: PROMOTE / AD SYSTEM DIRECT FIRESTORE SYNC -->
-                <div id="settingsTab-ads" class="settings-tab-panel hidden space-y-4">
-                    <div class="bg-dark-800 border border-dark-700/80 rounded-2xl p-4 space-y-3">
-                        <div class="flex items-center justify-between">
-                            <h3 class="text-xs font-bold text-white flex items-center gap-2">
-                                <i class="fa-solid fa-rectangle-ad text-brand-cyan"></i> Promote Your Video / Give Ad on Zynqra
-                            </h3>
-                            <span class="text-[10px] text-emerald-400 font-semibold">Direct Firebase Sync</span>
-                        </div>
-                        <p class="text-[11px] text-gray-400">
-                            Submit your campaign title, safe HTTPS video/promo link, budget, and campaign details directly to Firestore.
-                        </p>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <input type="text" id="adCampaignTitleInput" placeholder="Ad Campaign / Brand Title..." class="input-field">
-                            <input type="text" id="adBudgetInput" placeholder="Budget & Duration (e.g. $20 / 7 Days)..." class="input-field">
-                        </div>
-                        <input type="url" id="adVideoLinkInput" placeholder="Video Link to Promote (https://...)..." class="input-field">
-                        <textarea id="adDetailsMsgInput" rows="3" placeholder="Write your campaign message & targeting details..." class="input-field resize-none"></textarea>
-                        <button type="button" id="submitAdRequestBtn" class="w-full bg-gradient-to-r from-brand-cyan to-emerald-400 text-dark-950 font-bold py-2.5 rounded-xl text-xs cursor-pointer transition">
-                            Publish / Send Ad Campaign to Cloud
-                        </button>
-                    </div>
-
-                    <!-- User's Ad Campaigns -->
-                    <div class="bg-dark-800 border border-dark-700/80 rounded-2xl p-4 space-y-3">
-                        <h3 class="text-xs font-bold text-white flex items-center gap-2">
-                            <i class="fa-solid fa-envelope-open-text text-amber-400"></i> Your Submitted Ad Campaigns
-                        </h3>
-                        <div id="userAdRequestsList" class="space-y-2.5">
-                            <div class="text-center py-4 text-gray-400 text-[11px]">No ad requests submitted yet.</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- TAB 3: INSTANT 18+ HIDE & VISUAL SAFETY FLOWCHART -->
-                <div id="settingsTab-safety" class="settings-tab-panel hidden space-y-4">
-                    <div class="bg-dark-800 border border-red-500/30 rounded-2xl p-4 space-y-3">
-                        <h3 class="text-xs font-bold text-white flex items-center gap-2">
-                            <i class="fa-solid fa-eye-slash text-brand-red"></i> Instant Hide 18+ / Explicit Content
-                        </h3>
-                        <p class="text-[11px] text-gray-400">
-                            Flagging any explicit/adult video immediately marks it private/hidden in Firestore so it is removed from public feeds.
-                        </p>
-                        <div class="flex flex-col sm:flex-row gap-2">
-                            <input type="text" id="report18VideoIdInput" placeholder="Paste Video ID to Hide Immediately..." class="input-field flex-1">
-                            <button type="button" id="submitReport18Btn" class="bg-brand-red hover:bg-red-600 text-white font-bold px-4 py-2.5 rounded-xl text-xs cursor-pointer shrink-0">
-                                Hide Immediately
-                            </button>
-                        </div>
-                    </div>
-
-                    <div class="bg-dark-800 border border-dark-700/80 rounded-2xl p-4 space-y-3">
-                        <h3 class="text-xs font-bold text-white flex items-center gap-2">
-                            <i class="fa-solid fa-diagram-project text-brand-cyan"></i> Zynqra Direct Firebase &amp; Cloudflare Security Architecture
-                        </h3>
-
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
-                            <div class="bg-dark-900 border border-amber-500/30 rounded-xl p-3 space-y-2">
-                                <div class="font-bold text-amber-400 flex items-center gap-1.5">
-                                    <i class="fa-solid fa-copyright"></i> 1. Copyright Protection
-                                </div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-gray-200">① User submits Copyright Notice</div>
-                                <div class="text-center text-amber-400 font-bold">↓</div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-gray-200">② Stored in Firestore copyright_claims</div>
-                                <div class="text-center text-amber-400 font-bold">↓</div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-brand-cyan font-semibold">③ Direct 2-Party Case Chat opens</div>
-                                <div class="text-center text-amber-400 font-bold">↓</div>
-                                <div class="bg-emerald-950/40 border border-emerald-500/30 p-2 rounded-lg text-emerald-300 font-semibold">④ Strike Counter &amp; Resolution Log</div>
-                            </div>
-
-                            <div class="bg-dark-900 border border-red-500/30 rounded-xl p-3 space-y-2">
-                                <div class="font-bold text-brand-red flex items-center gap-1.5">
-                                    <i class="fa-solid fa-shield-halved"></i> 2. 18+ &amp; XSS Shield
-                                </div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-gray-200">① Strict HTML/Script Sanitization</div>
-                                <div class="text-center text-brand-red font-bold">↓</div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-amber-300 font-semibold">② Auto NSFW Text &amp; Frame Scan</div>
-                                <div class="text-center text-brand-red font-bold">↓</div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-gray-200">③ Instant Hide / Private Lock</div>
-                                <div class="text-center text-brand-red font-bold">↓</div>
-                                <div class="bg-emerald-950/40 border border-emerald-500/30 p-2 rounded-lg text-emerald-300 font-semibold">④ Safe HTTPS URL Validation</div>
-                            </div>
-
-                            <div class="bg-dark-900 border border-cyan-500/30 rounded-xl p-3 space-y-2">
-                                <div class="font-bold text-brand-cyan flex items-center gap-1.5">
-                                    <i class="fa-solid fa-cloud"></i> 3. Firebase &amp; Cloudflare Edge
-                                </div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-gray-200">① Cloudflare Worker Agora RTC Token</div>
-                                <div class="text-center text-brand-cyan font-bold">↓</div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-gray-200">② Firebase Auth &amp; Firestore Sync</div>
-                                <div class="text-center text-brand-cyan font-bold">↓</div>
-                                <div class="bg-dark-800 p-2 rounded-lg text-amber-300 font-semibold">③ Firebase Storage Media Buckets</div>
-                                <div class="text-center text-brand-cyan font-bold">↓</div>
-                                <div class="bg-emerald-950/40 border border-emerald-500/30 p-2 rounded-lg text-emerald-300 font-semibold">④ Strict CSP &amp; Frame-Ancestors</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
             <!-- CREATORS & PROFILE VIEWS PAGE -->
             <section id="page-friends" class="page-view hidden w-full max-w-3xl mx-auto">
                 <div class="px-4 py-3 border-b border-dark-800 space-y-2.5">
@@ -1051,12 +874,16 @@
                 </div>
             </section>
 
-            <!-- ZYNQRA STUDIO ANALYTICS DASHBOARD -->
+            <!-- ZYNQRA STUDIO ANALYTICS DASHBOARD (No YouTube Icon, Follow Button Instead of Subscribers) -->
             <section id="page-analytics" class="page-view hidden w-full bg-[#0f0f0f] pb-16">
                 <div class="zynqra-studio-wrap space-y-5">
+                    <!-- Studio Top Bar with Zynqra Neon Logo -->
                     <div class="flex items-center justify-between">
                         <div class="flex items-center gap-2 text-lg font-bold">
-                            <span class="zynqra-pro-wordmark font-black text-base">ZYNQRA STUDIO</span>
+                            <div class="w-7 h-7 rounded-lg bg-gradient-to-tr from-brand-cyan to-brand-red flex items-center justify-center text-dark-900 font-black">
+                                <i class="fa-solid fa-play text-xs"></i>
+                            </div>
+                            <span class="bg-gradient-to-r from-brand-cyan to-brand-red bg-clip-text text-transparent font-black">Zynqra Studio</span>
                         </div>
                         <div class="flex items-center gap-4 text-white">
                             <span class="material-icons-round cursor-pointer" onclick="window.openStudioWithMode('video')">add_circle_outline</span>
@@ -1065,6 +892,7 @@
                         </div>
                     </div>
 
+                    <!-- Channel Profile Header with Follow Button -->
                     <div class="flex items-center justify-between gap-3">
                         <div class="flex items-center gap-4 min-w-0">
                             <img src="" alt="Profile" class="w-16 h-16 rounded-full object-cover bg-dark-800 shrink-0" id="studioMainAvatar">
@@ -1079,6 +907,7 @@
                         </button>
                     </div>
 
+                    <!-- Channel Analytics 2x2 Grid -->
                     <div>
                         <div class="flex items-center justify-between mb-3">
                             <h3 class="text-base font-semibold text-white">Channel analytics</h3>
@@ -1120,6 +949,7 @@
                         </div>
                     </div>
 
+                    <!-- Latest Published Content Card -->
                     <div>
                         <div class="flex items-center justify-between mb-3">
                             <h3 class="text-base font-semibold text-white">Latest published content</h3>
@@ -1134,6 +964,7 @@
                                 </div>
                             </div>
 
+                            <!-- Quick Metrics & Accordion Toggle -->
                             <div class="flex items-center justify-between py-3 border-b border-[#2c2c2c]">
                                 <div class="flex gap-4">
                                     <div class="flex items-center gap-1.5 text-xs text-white">
@@ -1154,6 +985,7 @@
                                 </button>
                             </div>
 
+                            <!-- Expandable Detailed Metrics -->
                             <div id="studioExpandableSection" class="pt-3 space-y-3.5">
                                 <div class="flex justify-between items-center text-sm">
                                     <span class="text-[#aaaaaa]">Ranking by views</span>
@@ -1184,6 +1016,7 @@
                                     </span>
                                 </div>
 
+                                <!-- Latest Comment Preview -->
                                 <div class="pt-3 border-t border-[#2c2c2c]">
                                     <div class="flex justify-between text-xs mb-2.5">
                                         <span class="text-[#aaaaaa]">Comments</span>
@@ -1201,6 +1034,7 @@
                         </div>
                     </div>
 
+                    <!-- Published Videos Management List -->
                     <div class="pt-2 space-y-2.5">
                         <div class="flex items-center justify-between">
                             <h3 class="text-sm font-semibold text-white">Your Published Videos</h3>
@@ -1247,6 +1081,7 @@
                         </div>
                     </div>
 
+                    <!-- Clean Stats Row -->
                     <div class="max-w-5xl mx-auto px-4 py-3 border-y border-dark-800 grid grid-cols-5 gap-2 text-center">
                         <div>
                             <div id="profileTotalViewsBadge" class="text-sm sm:text-base font-black text-emerald-400">0</div>
@@ -1324,8 +1159,9 @@
                 </div>
             </section>
 
-            <!-- ZYNQRA MONETIZATION HUB -->
+            <!-- ZYNQRA MONETIZATION HUB (Task Unlock -> "monetization" -> Apply -> Admin Approve -> Earnings Active) -->
             <section id="page-monetization" class="page-view hidden w-full max-w-2xl mx-auto space-y-5 px-4 pb-24 pt-4">
+                <!-- 1. Monetization Status & Application -->
                 <div class="space-y-2.5">
                     <div class="flex items-center justify-between gap-2">
                         <h2 class="text-base font-bold text-white">Monetization Status &amp; Application</h2>
@@ -1358,7 +1194,7 @@
                         </div>
 
                         <div id="taskIncompleteNotice" class="bg-dark-900/80 border border-dark-700 rounded-xl p-2.5 text-[11px] text-gray-400">
-                            Complete all monetization tasks (500 Followers, 3,000 Watch Hours, 5,000,000 Views) to unlock <strong class="text-emerald-400">monetization</strong> and submit your application directly to Firebase.
+                            Complete all monetization tasks (500 Followers, 3,000 Watch Hours, 5,000,000 Views) to unlock <strong class="text-emerald-400">monetization</strong> and submit your application for Admin approval.
                         </div>
 
                         <button type="button" id="submitMonetizationBtn" disabled class="w-full bg-[#e5a916] hover:bg-[#f2b622] disabled:opacity-40 disabled:cursor-not-allowed text-dark-950 font-bold py-2.5 rounded-xl transition text-xs cursor-pointer shadow">
@@ -1370,10 +1206,11 @@
                     </div>
                 </div>
 
+                <!-- 2. Revenue Dashboard (Active ONLY after Admin approves monetization) -->
                 <div class="space-y-2.5">
                     <div class="flex items-center justify-between">
                         <h3 class="text-base font-bold text-white">Your Revenue Dashboard</h3>
-                        <span id="revenueActiveBadge" class="text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full">Locked Until Eligible</span>
+                        <span id="revenueActiveBadge" class="text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full">Locked Until Admin Approved</span>
                     </div>
 
                     <div id="revenueDashboardCard" class="bg-dark-800 border border-dark-700/80 rounded-2xl p-4 space-y-3.5 opacity-60">
@@ -1396,7 +1233,7 @@
                                 <div>Shorts Video Views: <strong id="monShortViewsCount" class="text-white">0</strong> → <strong id="monShortEarnings" class="text-brand-cyan">$0.00 USD</strong></div>
                             </div>
                             <div id="dashCalculatedEarnings" class="text-emerald-400 font-bold pt-1 border-t border-dark-700/70">
-                                Calculated Earnings: Locked until milestone requirements are met
+                                Calculated Earnings: Locked until approved by Admin Panel
                             </div>
                         </div>
 
@@ -1408,10 +1245,11 @@
                     </div>
                 </div>
 
+                <!-- 3. User Withdrawal Request -->
                 <div class="space-y-2.5">
                     <h3 class="text-base font-bold text-white">User Withdrawal &amp; Payout Request</h3>
                     <div id="withdrawalSection" class="bg-dark-800 border border-dark-700/80 rounded-2xl p-4 space-y-3">
-                        <div class="text-xs font-bold text-white">Direct Cloud Payout Request</div>
+                        <div class="text-xs font-bold text-white">Payout Request &amp; Processing</div>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                             <div>
                                 <label class="text-[11px] text-gray-400 block mb-1">Payout Method</label>
@@ -1432,11 +1270,12 @@
                             Withdraw Funds
                         </button>
                         <div id="withdrawalNotice" class="text-[11px] text-gray-300 leading-relaxed">
-                            Withdrawals become available once monetization milestones are verified.
+                            Withdrawals become available once monetization is approved by Admin.
                         </div>
                     </div>
                 </div>
 
+                <!-- 4. Payment Confirmation Status Card -->
                 <div class="space-y-2.5">
                     <h3 class="text-base font-bold text-white">Payment Confirmation &amp; Receipt</h3>
                     <div class="bg-dark-800 border border-dark-700/80 rounded-2xl p-4 flex items-start gap-3.5">
@@ -1444,9 +1283,9 @@
                             <i class="fa-solid fa-shield-halved"></i>
                         </div>
                         <div class="space-y-1 text-xs">
-                            <div class="font-bold text-white text-sm">Verified Cloud Payout Security</div>
+                            <div class="font-bold text-white text-sm">Verified Payout Security</div>
                             <p id="paymentConfirmationText" class="text-gray-300 leading-relaxed">
-                                <strong class="text-white">Zynqra Cloud System:</strong> Payout records and balances are synced securely through Firebase Firestore.
+                                <strong class="text-white">Zynqra Payout System:</strong> All creator payouts are verified by Admin and processed securely.
                             </p>
                         </div>
                     </div>
@@ -1560,7 +1399,7 @@
         </div>
     </div>
 
-    <!-- COMMENTS MODAL -->
+    <!-- COMMENTS MODAL (Regular Videos) -->
     <div id="videoCommentsModal" class="fixed inset-0 bg-black/85 backdrop-blur-md z-50 hidden flex flex-col justify-end">
         <div class="bg-dark-900 rounded-t-3xl p-5 max-w-2xl mx-auto w-full h-[78vh] flex flex-col relative">
             <div class="flex justify-between items-center border-b border-dark-800 pb-3 shrink-0">
@@ -1570,7 +1409,7 @@
             <div id="modalCommentsList" class="flex-1 overflow-y-auto space-y-4 py-3 pr-1 divide-y divide-dark-800"></div>
             <div class="pt-3 border-t border-dark-800 flex items-center space-x-2 shrink-0 bg-dark-900">
                 <input type="text" id="modalCommentInput" placeholder="Add a public comment or reply..." class="flex-1 bg-dark-800 rounded-full px-4 py-2.5 text-white outline-none text-xs placeholder-gray-400">
-                <button id="postModalCommentBtn" class="bg-brand-cyan text-dark-900 font-bold px-5 py-2.5 rounded-full text-xs hover:bg-cyan-400 transition cursor-pointer">Send</button>
+                <button id="postModalCommentBtn" class="bg-brand-cyan text-dark-900 font-bold px-5 py-2.5 rounded-full text-xs hover:bg-cyan-400 transition cursor-pointer">Post</button>
             </div>
         </div>
     </div>
@@ -1585,7 +1424,7 @@
             <div id="shortsCommentsList" class="flex-1 overflow-y-auto space-y-3 py-3 pr-1 divide-y divide-dark-800"></div>
             <div class="pt-3 border-t border-dark-800 flex items-center space-x-2 shrink-0 bg-dark-900">
                 <input type="text" id="shortsCommentInput" placeholder="Add a comment on this short..." class="flex-1 bg-dark-800 rounded-full px-4 py-2.5 text-white outline-none text-xs placeholder-gray-400">
-                <button id="postShortsCommentBtn" class="bg-brand-cyan text-dark-900 font-bold px-5 py-2.5 rounded-full text-xs hover:bg-cyan-400 transition cursor-pointer">Send</button>
+                <button id="postShortsCommentBtn" class="bg-brand-cyan text-dark-900 font-bold px-5 py-2.5 rounded-full text-xs hover:bg-cyan-400 transition cursor-pointer">Post</button>
             </div>
         </div>
     </div>
@@ -1726,14 +1565,15 @@
         </div>
     </div>
 
-    <!-- Security Shield, Direct Firebase/Cloudflare Sync, Copyright + Case Chat, Ad Engine & Bug Fixes -->
+    <!-- Security Shield, NSFW AI Guard, Fast Category Engine, Monetization & Admin Control Hook, and Agora Live Engine -->
     <script>
-        // 1. STRICT ANTI-XSS, ANTI-CLICKJACKING & DIRECT CLOUDFLARE/FIREBASE CONFIG
+        // 1. STRICT ANTI-HACKING, ANTI-XSS & CLICKJACKING SHIELD
         (function() {
             if (window.top !== window.self) {
                 try { window.top.location = window.self.location; } catch (e) {}
             }
             window.ZYNQRA_AGORA_TOKEN_ENDPOINT = "https://zynqra-agora-token.sadhinahmed718.workers.dev";
+            window.ZYNQRA_ADMIN_EMAILS = ["sadhinahmed718@gmail.com"];
         })();
 
         window.sanitizeHTML = function(str) {
@@ -1749,7 +1589,7 @@
                 .replace(/vbscript\s*:/gi, '')
                 .replace(/data\s*:\s*text\/html/gi, '')
                 .replace(/on\w+\s*=/gi, '')
-                .replace(/<\s*\/?\s*(script|iframe|object|embed|form|meta|link|style|svg|math)\b[^>]*>/gi, '')
+                .replace(/<\s*\/?\s*(script|iframe|object|embed|form|meta|link|style)\b[^>]*>/gi, '')
                 .replace(/eval\s*\(/gi, '')
                 .replace(/new\s+Function\s*\(/gi, '')
                 .replace(/document\.(cookie|domain|write)/gi, '');
@@ -1779,30 +1619,24 @@
                 return new Promise((resolve) => {
                     try {
                         const canvas = document.createElement('canvas');
-                        canvas.width = 64;
-                        canvas.height = 64;
+                        canvas.width = 96;
+                        canvas.height = 96;
                         const ctx = canvas.getContext('2d');
-                        const objUrl = URL.createObjectURL(file);
-
-                        const cleanup = () => {
-                            try { URL.revokeObjectURL(objUrl); } catch (e) {}
-                        };
 
                         const analyzePixels = () => {
                             try {
-                                const imgData = ctx.getImageData(0, 0, 64, 64).data;
+                                const imgData = ctx.getImageData(0, 0, 96, 96).data;
                                 let skinPixels = 0;
-                                const totalPixels = 64 * 64;
+                                const totalPixels = 96 * 96;
                                 for (let i = 0; i < imgData.length; i += 4) {
                                     const r = imgData[i], g = imgData[i + 1], b = imgData[i + 2];
                                     if (r > 95 && g > 40 && b > 20 && r > g && r > b && Math.abs(r - g) > 15) {
                                         skinPixels++;
                                     }
                                 }
-                                cleanup();
-                                resolve((skinPixels / totalPixels) > 0.68);
+                                const skinRatio = skinPixels / totalPixels;
+                                resolve(skinRatio > 0.68);
                             } catch (e) {
-                                cleanup();
                                 resolve(false);
                             }
                         };
@@ -1810,24 +1644,23 @@
                         if (file.type.startsWith('image/')) {
                             const img = new Image();
                             img.onload = () => {
-                                ctx.drawImage(img, 0, 0, 64, 64);
+                                ctx.drawImage(img, 0, 0, 96, 96);
                                 analyzePixels();
                             };
-                            img.onerror = () => { cleanup(); resolve(false); };
-                            img.src = objUrl;
+                            img.onerror = () => resolve(false);
+                            img.src = URL.createObjectURL(file);
                         } else if (file.type.startsWith('video/')) {
                             const vid = document.createElement('video');
                             vid.muted = true;
                             vid.playsInline = true;
-                            vid.onloadeddata = () => { vid.currentTime = Math.min(1, (vid.duration || 1) / 2); };
+                            vid.onloadeddata = () => { vid.currentTime = Math.min(1, vid.duration / 2 || 0.5); };
                             vid.onseeked = () => {
-                                ctx.drawImage(vid, 0, 0, 64, 64);
+                                ctx.drawImage(vid, 0, 0, 96, 96);
                                 analyzePixels();
                             };
-                            vid.onerror = () => { cleanup(); resolve(false); };
-                            vid.src = objUrl;
+                            vid.onerror = () => resolve(false);
+                            vid.src = URL.createObjectURL(file);
                         } else {
-                            cleanup();
                             resolve(false);
                         }
                     } catch (e) {
@@ -1837,14 +1670,14 @@
             }
         };
 
-        // 3. DIRECT FIRESTORE ACCOUNT STATUS CHECKER
+        // 3. BANNED USER ENFORCER (Checks Firestore banned_users)
         window.ZynqraSecurityGuard = {
             async verifyUserNotBanned(email) {
-                if (!email || !window.firebase || !firebase.apps.length) return true;
+                if (!email || !window.firebase) return true;
                 try {
                     const snap = await firebase.firestore().collection('banned_users').where('email', '==', email).limit(1).get();
                     if (!snap.empty) {
-                        alert("Your account has been restricted for violating Zynqra safety policies.");
+                        alert("Your account has been permanently suspended for violating Zynqra safety policies.");
                         await firebase.auth().signOut();
                         localStorage.removeItem('zynqra_user');
                         return false;
@@ -1854,406 +1687,7 @@
             }
         };
 
-        // 4. COPYRIGHT SYSTEM + 2-PARTY CASE CHAT + 18+ INSTANT HIDE + DIRECT FIRESTORE ADS
-        window.ZynqraSafetyAndAds = {
-            activeCaseId: null,
-            activeCaseUnsub: null,
-            casesUnsub: null,
-            adsUnsub: null,
-            liveAdsUnsub: null,
-
-            init() {
-                document.querySelectorAll('.settings-tab-btn').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        const target = btn.getAttribute('data-settings-tab');
-                        document.querySelectorAll('.settings-tab-btn').forEach(b => {
-                            b.className = 'settings-tab-btn bg-dark-800 text-gray-200 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 cursor-pointer';
-                        });
-                        btn.className = 'settings-tab-btn bg-white text-dark-900 px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer';
-
-                        document.querySelectorAll('.settings-tab-panel').forEach(p => p.classList.add('hidden'));
-                        document.getElementById(`settingsTab-${target}`)?.classList.remove('hidden');
-                    });
-                });
-
-                document.getElementById('submitCopyrightClaimBtn')?.addEventListener('click', () => this.submitCopyrightClaim());
-                document.getElementById('sendCopyrightCaseMsgBtn')?.addEventListener('click', () => this.sendCaseChatMessage());
-                document.getElementById('copyrightCaseMsgInput')?.addEventListener('keypress', (e) => {
-                    if (e.key === 'Enter') this.sendCaseChatMessage();
-                });
-                document.getElementById('closeCaseChatBtn')?.addEventListener('click', () => {
-                    document.getElementById('copyrightCaseChatBox')?.classList.add('hidden');
-                    if (this.activeCaseUnsub) { this.activeCaseUnsub(); this.activeCaseUnsub = null; }
-                });
-
-                document.getElementById('submitAdRequestBtn')?.addEventListener('click', () => this.submitAdRequest());
-
-                document.getElementById('submitReport18Btn')?.addEventListener('click', () => {
-                    const vidInput = window.sanitizeHTML((document.getElementById('report18VideoIdInput')?.value || '').trim());
-                    if (!vidInput) { alert("Please paste the Video ID to hide."); return; }
-                    this.instantHideAdultVideo(vidInput, "Flagged as 18+ / Explicit Content via Settings");
-                });
-
-                document.getElementById('inlineCopyrightClaimBtn')?.addEventListener('click', () => {
-                    if (!window.activeVideo) return;
-                    if (typeof window.switchPage === 'function') window.switchPage('settings');
-                    const vidEl = document.getElementById('copyrightVideoIdInput');
-                    const upEl = document.getElementById('copyrightUploaderEmailInput');
-                    if (vidEl) vidEl.value = window.activeVideo.id || window.activeVideo.videoUrl || '';
-                    if (upEl) upEl.value = window.activeVideo.creatorEmail || '';
-                    document.querySelector('[data-settings-tab="copyright"]')?.click();
-                });
-
-                document.getElementById('inlineReport18Btn')?.addEventListener('click', () => {
-                    if (!window.activeVideo) return;
-                    if (!confirm("Flag this video as 18+ / Explicit? It will be hidden from public feeds immediately.")) return;
-                    this.instantHideAdultVideo(window.activeVideo.id, "Flagged as 18+ / Adult Content from Watch Page", window.activeVideo);
-                });
-
-                this.listenUserCasesAndAds();
-            },
-
-            getCurrentUser() {
-                return (window.firebase && firebase.auth && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
-            },
-
-            async submitCopyrightClaim() {
-                const currentUser = this.getCurrentUser();
-                if (!currentUser || !currentUser.email) { alert("Please sign in first to submit a Copyright Claim."); return; }
-                if (!window.firebase || !firebase.apps.length) { alert("Firebase connection unavailable."); return; }
-
-                const videoRef = window.sanitizeHTML((document.getElementById('copyrightVideoIdInput')?.value || '').trim());
-                let uploaderEmail = window.sanitizeHTML((document.getElementById('copyrightUploaderEmailInput')?.value || '').trim());
-                const proofUrlRaw = (document.getElementById('copyrightOriginalProofInput')?.value || '').trim();
-                const proofUrl = window.isSafeMediaUrl(proofUrlRaw) ? proofUrlRaw : '';
-                const reason = window.sanitizeHTML((document.getElementById('copyrightReasonInput')?.value || '').trim());
-
-                if (!videoRef || !reason) {
-                    alert("Please enter the Copied Video Link/ID and your Copyright message.");
-                    return;
-                }
-
-                const db = firebase.firestore();
-                let videoTitle = videoRef;
-
-                if (!uploaderEmail) {
-                    try {
-                        const vDoc = await db.collection('videos').doc(videoRef).get();
-                        if (vDoc.exists) {
-                            uploaderEmail = vDoc.data().creatorEmail || '';
-                            videoTitle = vDoc.data().title || videoRef;
-                        }
-                    } catch (e) {}
-                }
-
-                const claimData = {
-                    claimantEmail: currentUser.email,
-                    claimantName: window.sanitizeHTML(currentUser.displayName || currentUser.email.split('@')[0]),
-                    uploaderEmail: uploaderEmail || 'unknown@zynqra.com',
-                    videoId: videoRef,
-                    videoTitle: window.sanitizeHTML(videoTitle),
-                    proofUrl,
-                    reason,
-                    status: 'open_case_chat',
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                };
-
-                const claimRef = await db.collection('copyright_claims').add(claimData);
-
-                await claimRef.collection('messages').add({
-                    senderEmail: currentUser.email,
-                    senderName: claimData.claimantName,
-                    text: `Copyright Notice: ${reason}${proofUrl ? ' | Original Proof: ' + proofUrl : ''}`,
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                });
-
-                if (uploaderEmail && uploaderEmail.includes('@')) {
-                    try {
-                        const userSnap = await db.collection('users').where('email', '==', uploaderEmail).limit(1).get();
-                        if (!userSnap.empty) {
-                            const uDoc = userSnap.docs[0];
-                            const newStrikes = Number(uDoc.data().copyrightStrikes || 0) + 1;
-                            await uDoc.ref.update({ copyrightStrikes: newStrikes });
-                        }
-                    } catch (e) {}
-                }
-
-                document.getElementById('copyrightVideoIdInput').value = '';
-                document.getElementById('copyrightOriginalProofInput').value = '';
-                document.getElementById('copyrightReasonInput').value = '';
-                alert("Copyright claim synced to Firestore! Direct 2-party Case Chat is now open.");
-                this.openCaseChat(claimRef.id, videoTitle, currentUser.email, uploaderEmail);
-            },
-
-            openCaseChat(caseId, title, claimantEmail, uploaderEmail) {
-                if (!window.firebase || !firebase.apps.length) return;
-                this.activeCaseId = caseId;
-                const box = document.getElementById('copyrightCaseChatBox');
-                if (!box) return;
-                box.classList.remove('hidden');
-                document.getElementById('activeCaseChatTitle').textContent = `Case: ${title}`;
-                document.getElementById('activeCaseChatSubtitle').textContent = `${claimantEmail} ↔ ${uploaderEmail || 'Uploader'}`;
-
-                if (this.activeCaseUnsub) { this.activeCaseUnsub(); this.activeCaseUnsub = null; }
-                const container = document.getElementById('copyrightCaseMessagesContainer');
-                const currentUser = this.getCurrentUser();
-
-                this.activeCaseUnsub = firebase.firestore().collection('copyright_claims').doc(caseId)
-                    .collection('messages').orderBy('createdAt', 'asc')
-                    .onSnapshot(snap => {
-                        container.innerHTML = '';
-                        snap.forEach(doc => {
-                            const m = doc.data();
-                            const isMe = currentUser && m.senderEmail === currentUser.email;
-                            const bubble = document.createElement('div');
-                            bubble.className = `max-w-[82%] px-3 py-2 rounded-2xl text-xs ${isMe ? 'self-end bg-brand-cyan text-dark-950 font-medium' : 'self-start bg-dark-800 text-white'}`;
-                            const nameEl = document.createElement('div');
-                            nameEl.className = 'text-[9px] opacity-75 font-bold mb-0.5';
-                            nameEl.textContent = m.senderName || m.senderEmail || 'User';
-                            const txtEl = document.createElement('div');
-                            txtEl.textContent = m.text || '';
-                            bubble.appendChild(nameEl);
-                            bubble.appendChild(txtEl);
-                            container.appendChild(bubble);
-                        });
-                        container.scrollTop = container.scrollHeight;
-                    });
-            },
-
-            async sendCaseChatMessage() {
-                if (!this.activeCaseId || !window.firebase || !firebase.apps.length) return;
-                const input = document.getElementById('copyrightCaseMsgInput');
-                const text = window.sanitizeHTML((input?.value || '').trim());
-                if (!text) return;
-                const currentUser = this.getCurrentUser();
-                if (!currentUser) return;
-                input.value = '';
-
-                await firebase.firestore().collection('copyright_claims').doc(this.activeCaseId).collection('messages').add({
-                    senderEmail: currentUser.email,
-                    senderName: window.sanitizeHTML(currentUser.displayName || currentUser.email.split('@')[0]),
-                    text,
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                });
-            },
-
-            async instantHideAdultVideo(videoIdOrLink, reason, videoObj = null) {
-                if (!window.firebase || !firebase.apps.length) return;
-                const db = firebase.firestore();
-                const targetId = window.sanitizeHTML(videoIdOrLink);
-                const title = window.sanitizeHTML(videoObj?.title || targetId);
-
-                try {
-                    const vDoc = await db.collection('videos').doc(targetId).get();
-                    if (vDoc.exists) {
-                        await vDoc.ref.update({ status: 'hidden_nsfw', visibility: 'Private' });
-                    }
-                } catch (e) {}
-
-                try {
-                    await db.collection('safety_flags').add({
-                        type: 'adult_nsfw_hidden',
-                        contentId: targetId,
-                        title,
-                        reason: window.sanitizeHTML(reason),
-                        status: 'hidden',
-                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                    });
-                } catch (e) {}
-
-                document.getElementById('inlineWatchContainer')?.classList.add('hidden');
-                document.getElementById('homeDefaultFeedView')?.classList.remove('hidden');
-                document.getElementById('inlineVideoPlayer')?.pause();
-                const repInput = document.getElementById('report18VideoIdInput');
-                if (repInput) repInput.value = '';
-
-                alert("Video immediately hidden from public feed.");
-            },
-
-            async submitAdRequest() {
-                const currentUser = this.getCurrentUser();
-                if (!currentUser || !currentUser.email) { alert("Please sign in to submit an Ad campaign."); return; }
-                if (!window.firebase || !firebase.apps.length) { alert("Firebase connection unavailable."); return; }
-
-                const title = window.sanitizeHTML((document.getElementById('adCampaignTitleInput')?.value || '').trim());
-                const budget = window.sanitizeHTML((document.getElementById('adBudgetInput')?.value || '').trim());
-                const videoLinkRaw = (document.getElementById('adVideoLinkInput')?.value || '').trim();
-                const details = window.sanitizeHTML((document.getElementById('adDetailsMsgInput')?.value || '').trim());
-
-                if (!title || !videoLinkRaw || !details) {
-                    alert("Please enter Ad Title, Video Link, and Campaign Details.");
-                    return;
-                }
-                if (!/^https:\/\//i.test(videoLinkRaw)) {
-                    alert("Please enter a valid https:// URL for your ad video.");
-                    return;
-                }
-
-                const db = firebase.firestore();
-                await db.collection('ad_requests').add({
-                    advertiserEmail: currentUser.email,
-                    advertiserName: window.sanitizeHTML(currentUser.displayName || currentUser.email.split('@')[0]),
-                    title,
-                    budget: budget || 'Standard',
-                    videoLink: videoLinkRaw,
-                    details,
-                    status: 'active',
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                });
-
-                document.getElementById('adCampaignTitleInput').value = '';
-                document.getElementById('adBudgetInput').value = '';
-                document.getElementById('adVideoLinkInput').value = '';
-                document.getElementById('adDetailsMsgInput').value = '';
-                alert("Ad campaign published directly to Firestore!");
-            },
-
-            listenUserCasesAndAds() {
-                const currentUser = this.getCurrentUser();
-                if (!window.firebase || !firebase.apps.length) return;
-                const db = firebase.firestore();
-
-                if (this.liveAdsUnsub) { this.liveAdsUnsub(); this.liveAdsUnsub = null; }
-                this.liveAdsUnsub = db.collection('ad_requests').limit(5).onSnapshot(snap => {
-                    const container = document.getElementById('homeApprovedAdsContainer');
-                    if (!container) return;
-                    container.innerHTML = '';
-                    const ads = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.status !== 'hidden');
-                    if (ads.length === 0) {
-                        container.classList.add('hidden');
-                        return;
-                    }
-                    container.classList.remove('hidden');
-                    ads.slice(0, 3).forEach(ad => {
-                        const adBox = document.createElement('div');
-                        adBox.className = 'bg-dark-800/90 border border-amber-500/30 rounded-2xl p-3 flex items-center justify-between gap-3';
-
-                        const left = document.createElement('div');
-                        left.className = 'min-w-0';
-
-                        const topRow = document.createElement('div');
-                        topRow.className = 'flex items-center gap-2';
-
-                        const badge = document.createElement('span');
-                        badge.className = 'bg-amber-500 text-dark-950 text-[9px] font-black px-1.5 py-0.5 rounded shrink-0';
-                        badge.textContent = 'SPONSORED AD';
-
-                        const titleEl = document.createElement('span');
-                        titleEl.className = 'text-xs font-bold text-white truncate';
-                        titleEl.textContent = ad.title || 'Sponsored Campaign';
-
-                        topRow.appendChild(badge);
-                        topRow.appendChild(titleEl);
-
-                        const descEl = document.createElement('p');
-                        descEl.className = 'text-[11px] text-gray-300 truncate mt-1';
-                        descEl.textContent = ad.details || '';
-
-                        left.appendChild(topRow);
-                        left.appendChild(descEl);
-                        adBox.appendChild(left);
-
-                        if (window.isSafeMediaUrl(ad.videoLink)) {
-                            const linkBtn = document.createElement('a');
-                            linkBtn.href = ad.videoLink;
-                            linkBtn.target = '_blank';
-                            linkBtn.rel = 'noopener noreferrer';
-                            linkBtn.className = 'bg-brand-cyan text-dark-950 font-bold px-3.5 py-1.5 rounded-full text-[11px] shrink-0';
-                            linkBtn.textContent = 'Watch Ad';
-                            adBox.appendChild(linkBtn);
-                        }
-                        container.appendChild(adBox);
-                    });
-                }, () => {});
-
-                if (!currentUser || !currentUser.email) return;
-
-                if (this.casesUnsub) { this.casesUnsub(); this.casesUnsub = null; }
-                this.casesUnsub = db.collection('copyright_claims').limit(30).onSnapshot(snap => {
-                    const list = document.getElementById('copyrightCasesList');
-                    if (!list) return;
-                    const cases = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-                        .filter(c => c.claimantEmail === currentUser.email || c.uploaderEmail === currentUser.email);
-
-                    const badge = document.getElementById('sidebarCopyrightBadge');
-                    if (badge) {
-                        badge.textContent = cases.length;
-                        badge.classList.toggle('hidden', cases.length === 0);
-                    }
-
-                    list.innerHTML = '';
-                    if (cases.length === 0) {
-                        list.innerHTML = `<div class="text-center py-4 text-gray-400 text-[11px]">No active copyright cases yet.</div>`;
-                        return;
-                    }
-
-                    cases.forEach(c => {
-                        const row = document.createElement('div');
-                        row.className = 'bg-dark-900 p-3 rounded-xl flex items-center justify-between gap-2 border border-dark-700/70';
-                        const info = document.createElement('div');
-                        info.className = 'truncate';
-                        const t = document.createElement('div');
-                        t.className = 'text-xs font-bold text-white truncate';
-                        t.textContent = c.videoTitle || c.videoId || 'Copyright Case';
-                        const s = document.createElement('div');
-                        s.className = 'text-[10px] text-gray-400 truncate';
-                        s.textContent = `${c.claimantEmail || ''} vs ${c.uploaderEmail || ''}`;
-                        info.appendChild(t);
-                        info.appendChild(s);
-
-                        const openBtn = document.createElement('button');
-                        openBtn.type = 'button';
-                        openBtn.className = 'bg-brand-cyan text-dark-950 font-bold px-3 py-1.5 rounded-full text-[10px] cursor-pointer shrink-0';
-                        openBtn.textContent = 'Open Chat';
-                        openBtn.addEventListener('click', () => this.openCaseChat(c.id, c.videoTitle || c.videoId, c.claimantEmail, c.uploaderEmail));
-
-                        row.appendChild(info);
-                        row.appendChild(openBtn);
-                        list.appendChild(row);
-                    });
-                }, () => {});
-
-                if (this.adsUnsub) { this.adsUnsub(); this.adsUnsub = null; }
-                this.adsUnsub = db.collection('ad_requests').where('advertiserEmail', '==', currentUser.email).onSnapshot(snap => {
-                    const list = document.getElementById('userAdRequestsList');
-                    if (!list) return;
-                    list.innerHTML = '';
-                    if (snap.empty) {
-                        list.innerHTML = `<div class="text-center py-4 text-gray-400 text-[11px]">No ad requests submitted yet.</div>`;
-                        return;
-                    }
-                    snap.forEach(doc => {
-                        const ad = doc.data();
-                        const card = document.createElement('div');
-                        card.className = 'bg-dark-900 border border-dark-700 rounded-xl p-3 space-y-1.5';
-
-                        const top = document.createElement('div');
-                        top.className = 'flex items-center justify-between gap-2';
-
-                        const titleSpan = document.createElement('span');
-                        titleSpan.className = 'text-xs font-bold text-white truncate';
-                        titleSpan.textContent = ad.title || 'Campaign';
-
-                        const statusSpan = document.createElement('span');
-                        statusSpan.className = 'text-[10px] font-bold uppercase text-emerald-400 shrink-0';
-                        statusSpan.textContent = String(ad.status || 'active').replace(/_/g, ' ');
-
-                        top.appendChild(titleSpan);
-                        top.appendChild(statusSpan);
-
-                        const subDiv = document.createElement('div');
-                        subDiv.className = 'text-[11px] text-gray-400 truncate';
-                        subDiv.textContent = `Link: ${ad.videoLink || ''} • Budget: ${ad.budget || 'Standard'}`;
-
-                        card.appendChild(top);
-                        card.appendChild(subDiv);
-                        list.appendChild(card);
-                    });
-                }, () => {});
-            }
-        };
-
-        // 5. FAST CATEGORY & FEED FILTER CONTROLLER
+        // 4. FAST CATEGORY & FEED FILTER CONTROLLER (rAF + Instant UI/DOM response)
         window.ZynqraFastCategory = {
             currentCategory: 'all',
 
@@ -2311,7 +1745,7 @@
             }
         };
 
-        // 6. ZYNQRA STUDIO ANALYTICS & DIRECT FIRESTORE MONETIZATION
+        // 5. ZYNQRA STUDIO ANALYTICS & MONETIZATION (Task Unlock -> Apply -> Admin Approve -> Earnings)
         window.ZynqraStudioAnalytics = {
             requirements: {
                 followers: 500,
@@ -2326,7 +1760,7 @@
                 shortViews: 0,
                 tasksCompleted: false,
                 applicationSubmitted: false,
-                eligibleActive: false
+                adminApproved: false
             },
 
             init() {
@@ -2347,13 +1781,14 @@
                     btn.textContent = isFollowing ? 'Follow' : 'Following';
                 });
 
+                // Submit Monetization Application (only after tasks are completed)
                 document.getElementById('submitMonetizationBtn')?.addEventListener('click', async () => {
-                    if (!this.state.tasksCompleted) {
+                    if (!this.state.tasksCompleted && !this.state.adminApproved) {
                         alert("Please complete all required tasks first (500 Followers, 3,000 Watch Hours, 5,000,000 Views).");
                         return;
                     }
-                    const currentUser = (window.firebase && firebase.auth && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
-                    if (!currentUser || !currentUser.email) {
+                    const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                    if (!currentUser) {
                         alert("Please sign in to submit your monetization application.");
                         return;
                     }
@@ -2364,15 +1799,14 @@
                         followers: this.state.followers,
                         watchHours: Number(this.state.watchHours),
                         views: this.state.views,
-                        status: 'active',
+                        status: 'pending_admin_approval',
                         updatedAt: new Date().toISOString()
                     };
 
                     localStorage.setItem(`zynqra_mon_app_${currentUser.email}`, JSON.stringify(payload));
                     this.state.applicationSubmitted = true;
-                    this.state.eligibleActive = true;
 
-                    if (window.firebase && firebase.apps.length) {
+                    if (window.firebase) {
                         await firebase.firestore().collection('monetization_applications').doc(currentUser.email).set({
                             ...payload,
                             submittedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -2380,39 +1814,50 @@
                     }
 
                     this.refreshMonetizationUI();
-                    alert("Monetization activated and synced directly to Firebase!");
+                    alert("Monetization application submitted! Once approved in Admin Panel, earnings calculation will activate.");
                 });
 
+                // Withdrawal request (active only when Admin approved)
                 document.getElementById('withdrawBtn')?.addEventListener('click', async () => {
-                    if (!this.state.eligibleActive) {
-                        alert("Complete monetization requirements first to request payouts.");
+                    if (!this.state.adminApproved) {
+                        alert("Monetization must be approved by Admin before requesting withdrawals.");
                         return;
                     }
-                    const method = window.sanitizeHTML(document.getElementById('payoutMethodSelect')?.value || 'bKash');
+                    const method = document.getElementById('payoutMethodSelect')?.value || 'bKash';
                     const account = window.sanitizeHTML((document.getElementById('payoutAccountInfo')?.value || '').trim());
                     const notice = document.getElementById('withdrawalNotice');
                     if (!account) {
                         alert("Please enter your payout account number or details.");
                         return;
                     }
-                    const currentUser = (window.firebase && firebase.auth && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
-                    if (window.firebase && firebase.apps.length && currentUser) {
+                    const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                    if (window.firebase && currentUser) {
                         await firebase.firestore().collection('payout_requests').add({
                             userEmail: currentUser.email,
                             userName: window.sanitizeHTML(currentUser.displayName || 'Creator'),
                             method,
                             account,
-                            status: 'submitted',
+                            status: 'pending_admin_approval',
                             createdAt: firebase.firestore.FieldValue.serverTimestamp()
                         }).catch(() => {});
                     }
                     if (notice) {
-                        notice.textContent = `Payout request via ${method} submitted directly to Firebase.`;
+                        notice.textContent = `Payout request via ${method} submitted for Admin verification.`;
                     }
                     alert("Payout request submitted!");
                 });
 
                 this.syncStudioMetrics();
+            },
+
+            // Hook for Admin Panel to approve/reject or set tasks directly
+            setAdminMonetizationDecision(approved) {
+                this.state.adminApproved = Boolean(approved);
+                const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                if (currentUser && currentUser.email) {
+                    localStorage.setItem(`zynqra_mon_approved_${currentUser.email}`, String(this.state.adminApproved));
+                }
+                this.refreshMonetizationUI();
             },
 
             refreshMonetizationUI() {
@@ -2425,7 +1870,6 @@
 
                 const tasksDone = (followers >= req.followers) && (watchHours >= req.watchHours) && (views >= req.views);
                 this.state.tasksCompleted = tasksDone;
-                this.state.eligibleActive = tasksDone || this.state.applicationSubmitted;
 
                 if (document.getElementById('statFollowers')) {
                     document.getElementById('statFollowers').textContent = `${followers.toLocaleString()} / ${req.followers.toLocaleString()}`;
@@ -2436,10 +1880,12 @@
                     document.getElementById('barViews').style.width = `${vPct}%`;
                 }
 
-                document.getElementById('monetizationTaskBadge')?.classList.toggle('hidden', !this.state.eligibleActive);
-                document.getElementById('headerMonetizationBtn')?.classList.toggle('hidden', !this.state.eligibleActive);
-                document.getElementById('sidebarMonetizationBadge')?.classList.toggle('hidden', !this.state.eligibleActive);
-                document.getElementById('taskIncompleteNotice')?.classList.toggle('hidden', this.state.eligibleActive);
+                // Show "monetization" badge/button once tasks are met or approved
+                const showMonetizationEntry = tasksDone || this.state.adminApproved;
+                document.getElementById('monetizationTaskBadge')?.classList.toggle('hidden', !showMonetizationEntry);
+                document.getElementById('headerMonetizationBtn')?.classList.toggle('hidden', !showMonetizationEntry);
+                document.getElementById('sidebarMonetizationBadge')?.classList.toggle('hidden', !showMonetizationEntry);
+                document.getElementById('taskIncompleteNotice')?.classList.toggle('hidden', showMonetizationEntry);
 
                 const applyBtn = document.getElementById('submitMonetizationBtn');
                 const statusText = document.getElementById('applicationStatusText');
@@ -2447,17 +1893,20 @@
                 const revBadge = document.getElementById('revenueActiveBadge');
                 const withdrawBtn = document.getElementById('withdrawBtn');
 
-                if (applyBtn) applyBtn.disabled = !tasksDone;
+                if (applyBtn) {
+                    applyBtn.disabled = !showMonetizationEntry;
+                }
 
-                if (this.state.eligibleActive) {
-                    if (statusText) statusText.innerHTML = `Status: <span class="text-emerald-400 font-bold">Eligible &amp; Synced with Firebase</span>`;
+                if (this.state.adminApproved) {
+                    if (statusText) statusText.innerHTML = `Status: <span class="text-emerald-400 font-bold">Approved by Admin — Earnings Active</span>`;
                     if (dashCard) dashCard.classList.remove('opacity-60');
                     if (revBadge) {
-                        revBadge.textContent = 'Active • Cloud Synced';
+                        revBadge.textContent = 'Admin Approved • Active';
                         revBadge.className = 'text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full';
                     }
                     if (withdrawBtn) withdrawBtn.disabled = false;
 
+                    // Long Video = $0.02 / 1K views, Shorts = $0.01 / 1K views
                     const longUSD = (longViews / 1000) * 0.02;
                     const shortUSD = (shortViews / 1000) * 0.01;
                     const totalUSD = longUSD + shortUSD;
@@ -2476,30 +1925,36 @@
                     document.getElementById('analyticEstRevenue').textContent = `US$0.00`;
                     if (dashCard) dashCard.classList.add('opacity-60');
                     if (revBadge) {
-                        revBadge.textContent = 'Locked Until Eligible';
+                        revBadge.textContent = this.state.applicationSubmitted ? 'Pending Admin Approval' : 'Locked Until Admin Approved';
                         revBadge.className = 'text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full';
                     }
                     if (withdrawBtn) withdrawBtn.disabled = true;
 
                     if (statusText) {
-                        statusText.innerHTML = `Status: <span class="text-gray-400 font-semibold">Tasks Incomplete (Complete tasks to unlock)</span>`;
+                        if (this.state.applicationSubmitted) {
+                            statusText.innerHTML = `Status: <span class="text-amber-400 font-semibold">Application Submitted — Waiting for Admin Approval</span>`;
+                        } else if (tasksDone) {
+                            statusText.innerHTML = `Status: <span class="text-emerald-400 font-semibold">Tasks Completed — Ready to Apply</span>`;
+                        } else {
+                            statusText.innerHTML = `Status: <span class="text-gray-400 font-semibold">Tasks Incomplete (Complete tasks to apply)</span>`;
+                        }
                     }
 
                     if (document.getElementById('dashCalculatedEarnings')) {
-                        document.getElementById('dashCalculatedEarnings').textContent = `Calculated Earnings: Locked until milestone requirements are met`;
+                        document.getElementById('dashCalculatedEarnings').textContent = `Calculated Earnings: Locked until approved by Admin Panel`;
                         document.getElementById('currentBalanceDisplay').textContent = `0.00 BDT ($0.00)`;
                     }
                 }
             },
 
             async syncStudioMetrics() {
-                const currentUser = (window.firebase && window.firebase.auth && window.firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
                 if (!currentUser) {
                     this.refreshMonetizationUI();
                     return;
                 }
 
-                const name = currentUser.displayName || (currentUser.email ? currentUser.email.split('@')[0] : 'Creator');
+                const name = currentUser.displayName || currentUser.email.split('@')[0];
                 const avatar = window.isSafeMediaUrl(currentUser.photoURL)
                     ? currentUser.photoURL
                     : `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=0D8ABC&color=fff`;
@@ -2508,13 +1963,30 @@
                 document.getElementById('studioMainAvatar').src = avatar;
                 document.getElementById('studioTopAvatar').src = avatar;
 
-                this.state.applicationSubmitted = Boolean(currentUser.email && localStorage.getItem(`zynqra_mon_app_${currentUser.email}`));
+                this.state.adminApproved = localStorage.getItem(`zynqra_mon_approved_${currentUser.email}`) === 'true';
+                this.state.applicationSubmitted = Boolean(localStorage.getItem(`zynqra_mon_app_${currentUser.email}`));
 
-                if (!window.firebase || !window.firebase.apps.length || !currentUser.email) {
+                if (!window.firebase) {
                     this.refreshMonetizationUI();
                     return;
                 }
                 const db = firebase.firestore();
+
+                // Listen to Admin approval or task overrides on user/monetization doc
+                db.collection('monetization_applications').doc(currentUser.email).onSnapshot(doc => {
+                    if (doc.exists) {
+                        const d = doc.data();
+                        this.state.applicationSubmitted = true;
+                        if (d.status === 'approved' || d.approved === true) {
+                            this.state.adminApproved = true;
+                            localStorage.setItem(`zynqra_mon_approved_${currentUser.email}`, 'true');
+                        } else if (d.status === 'rejected') {
+                            this.state.adminApproved = false;
+                            localStorage.setItem(`zynqra_mon_approved_${currentUser.email}`, 'false');
+                        }
+                        this.refreshMonetizationUI();
+                    }
+                }, () => {});
 
                 db.collection('videos').where('creatorEmail', '==', currentUser.email).onSnapshot(snap => {
                     let totalViews = 0;
@@ -2625,7 +2097,7 @@
             }
         };
 
-        // 7. NOTIFICATIONS ENGINE
+        // 6. NOTIFICATIONS ENGINE
         window.ZynqraNotifications = {
             currentFilter: 'all',
             allNotifs: [],
@@ -2654,7 +2126,7 @@
             },
 
             async notifyFollowersOnUpload({ creatorEmail, creatorName, creatorAvatar, videoId, videoTitle, videoUrl, type }) {
-                if (!window.firebase || !window.firebase.apps.length || !creatorEmail) return;
+                if (!window.firebase || !creatorEmail) return;
                 const db = firebase.firestore();
                 try {
                     const followersSnap = await db.collection('users').where('following', 'array-contains', creatorEmail).get();
@@ -2683,8 +2155,8 @@
             },
 
             listenNotifications() {
-                const currentUser = (window.firebase && window.firebase.auth && window.firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
-                if (!currentUser || !currentUser.email || !window.firebase || !window.firebase.apps.length) return;
+                const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                if (!currentUser || !window.firebase) return;
 
                 firebase.firestore().collection('notifications')
                     .where('recipientEmail', '==', currentUser.email)
@@ -2789,60 +2261,7 @@
             }
         };
 
-        // 8. COMMENT & REPLY LIKE COUNTER HOOK
-        (function() {
-            const commentsList = document.getElementById('modalCommentsList');
-            if (!commentsList) return;
-            commentsList.addEventListener('click', async (e) => {
-                const likeBtn = e.target.closest('button, .comment-like-btn, .reply-like-btn, [data-action="like-comment"], [data-action="like-reply"]');
-                if (!likeBtn) return;
-                const icon = likeBtn.querySelector('.fa-thumbs-up, .fa-heart');
-                const isExplicitLike = likeBtn.hasAttribute('data-action') || icon;
-                if (!isExplicitLike) return;
-
-                let countSpan = likeBtn.querySelector('span');
-                if (!countSpan) {
-                    countSpan = document.createElement('span');
-                    countSpan.className = 'ml-1 text-[11px] font-bold';
-                    countSpan.textContent = '0';
-                    likeBtn.appendChild(countSpan);
-                }
-
-                const alreadyLiked = likeBtn.dataset.liked === 'true';
-                let currentCount = parseInt(countSpan.textContent.replace(/\D/g, ''), 10) || 0;
-                if (alreadyLiked) {
-                    currentCount = Math.max(0, currentCount - 1);
-                    likeBtn.dataset.liked = 'false';
-                    likeBtn.classList.remove('text-brand-cyan');
-                } else {
-                    currentCount += 1;
-                    likeBtn.dataset.liked = 'true';
-                    likeBtn.classList.add('text-brand-cyan');
-                }
-                countSpan.textContent = String(currentCount);
-
-                const commentId = likeBtn.getAttribute('data-comment-id');
-                const replyId = likeBtn.getAttribute('data-reply-id');
-                if (window.firebase && window.firebase.apps.length && window.activeVideo && window.activeVideo.id && commentId) {
-                    try {
-                        const db = firebase.firestore();
-                        const inc = alreadyLiked ? -1 : 1;
-                        if (replyId) {
-                            await db.collection('videos').doc(window.activeVideo.id)
-                                .collection('comments').doc(commentId)
-                                .collection('replies').doc(replyId)
-                                .update({ likes: firebase.firestore.FieldValue.increment(inc) });
-                        } else {
-                            await db.collection('videos').doc(window.activeVideo.id)
-                                .collection('comments').doc(commentId)
-                                .update({ likes: firebase.firestore.FieldValue.increment(inc) });
-                        }
-                    } catch (err) {}
-                }
-            });
-        })();
-
-        // 9. AUTO-DEDUPLICATION GUARD FOR CREATORS LIST
+        // 7. AUTO-DEDUPLICATION GUARD FOR CREATORS LIST
         (function() {
             const friendsContainer = document.getElementById('friendsListContainer');
             if (!friendsContainer) return;
@@ -2863,6 +2282,7 @@
             observer.observe(friendsContainer, { childList: true });
         })();
 
+        // Helper to open Creator Studio directly in a chosen tab
         window.openStudioWithMode = function(mode) {
             if (typeof window.switchPage === 'function') {
                 window.switchPage('upload');
@@ -2876,6 +2296,7 @@
             });
         };
 
+        // Play any video directly from Profile, Playlist or Notification
         window.playVideoFromProfile = function(videoObj) {
             if (!videoObj || !window.isSafeMediaUrl(videoObj.videoUrl)) return;
             window.activeVideo = videoObj;
@@ -2898,7 +2319,7 @@
             if (creatorEl) creatorEl.textContent = videoObj.creatorName || 'Creator';
             if (viewsEl) viewsEl.textContent = `${Number(videoObj.views || 0).toLocaleString()} views`;
 
-            const currentUser = (window.firebase && window.firebase.auth && window.firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+            const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
             const ownerEditBtn = document.getElementById('inlineOwnerEditBtn');
             if (ownerEditBtn) {
                 if (currentUser && videoObj.creatorEmail && currentUser.email === videoObj.creatorEmail) {
@@ -2921,10 +2342,11 @@
             modal.classList.remove('hidden');
         };
 
+        // Authentic Account Switcher Renderer (Safe DOM Construction)
         window.renderAuthenticAccounts = function() {
             const container = document.getElementById('linkedAccountsContainer');
             if (!container) return;
-            const currentUser = (window.firebase && window.firebase.auth && window.firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+            const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
             let savedAccounts = JSON.parse(localStorage.getItem('zynqra_saved_accounts') || '[]');
 
             if (currentUser && currentUser.email) {
@@ -3022,7 +2444,7 @@
             return Array.from(seen.values());
         };
 
-        // Agora.io (via Cloudflare Worker Token) + Firebase Live Stream Engine
+        // Agora.io + Firebase Live Stream Engine
         window.ZynqraLiveEngine = {
             client: null,
             localAudioTrack: null,
@@ -3033,7 +2455,7 @@
             streamUnsub: null,
 
             async startBroadcast() {
-                const currentUser = (window.firebase && window.firebase.auth && window.firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
                 if (!currentUser) { alert("Please sign in before starting a live stream."); return; }
                 const isAllowed = await window.ZynqraSecurityGuard.verifyUserNotBanned(currentUser.email);
                 if (!isAllowed) return;
@@ -3195,7 +2617,7 @@
             async sendLiveComment() {
                 const input = document.getElementById('liveChatInput');
                 if (!input || !input.value.trim() || !this.currentStreamId) return;
-                const currentUser = (window.firebase && window.firebase.auth && window.firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
                 const text = window.sanitizeHTML(input.value.trim());
                 input.value = '';
                 await firebase.firestore().collection('live_streams').doc(this.currentStreamId).collection('chats').add({
@@ -3221,7 +2643,7 @@
                     if (this.localVideoTrack) { this.localVideoTrack.stop(); this.localVideoTrack.close(); this.localVideoTrack = null; }
                     if (this.client) { await this.client.leave(); this.client = null; }
 
-                    if (this.currentStreamId && window.firebase && window.firebase.apps.length) {
+                    if (this.currentStreamId && window.firebase) {
                         const db = firebase.firestore();
                         if (this.isBroadcaster) {
                             await db.collection('live_streams').doc(this.currentStreamId).update({ status: 'ended' }).catch(() => {});
@@ -3241,69 +2663,18 @@
             }
         };
 
-        document.addEventListener('DOMContentLoaded', () => {
-            const splash = document.getElementById('splashScreen');
-            if (splash) {
-                setTimeout(() => {
+        // Pro Creator Studio UI Controller
+        window.addEventListener('load', () => {
+            setTimeout(() => {
+                const splash = document.getElementById('splashScreen');
+                if (splash) {
                     splash.style.opacity = '0';
-                    setTimeout(() => splash.remove(), 220);
-                }, 250);
-            }
-
-            const hamburgerBtn = document.getElementById('hamburgerBtn');
-            const sidebar = document.getElementById('sidebar');
-            const sidebarBackdrop = document.getElementById('sidebarBackdrop');
-            const mainContainer = document.getElementById('mainContainer');
-
-            function toggleSidebar(forceClose = false) {
-                if (!sidebar) return;
-                const isMobile = window.innerWidth < 768;
-                if (isMobile) {
-                    const isHidden = sidebar.classList.contains('-translate-x-full');
-                    if (forceClose || !isHidden) {
-                        sidebar.classList.add('-translate-x-full');
-                        sidebarBackdrop?.classList.add('hidden');
-                    } else {
-                        sidebar.classList.remove('-translate-x-full');
-                        sidebarBackdrop?.classList.remove('hidden');
-                    }
-                } else {
-                    const isCollapsed = sidebar.classList.contains('md:-translate-x-full');
-                    if (isCollapsed) {
-                        sidebar.classList.remove('md:-translate-x-full');
-                        mainContainer?.classList.add('md:pl-60');
-                    } else {
-                        sidebar.classList.add('md:-translate-x-full');
-                        mainContainer?.classList.remove('md:pl-60');
-                    }
+                    setTimeout(() => splash.remove(), 500);
                 }
-            }
-
-            hamburgerBtn?.addEventListener('click', (e) => {
-                e.stopPropagation();
-                toggleSidebar();
-            });
-            sidebarBackdrop?.addEventListener('click', () => toggleSidebar(true));
-
-            document.querySelectorAll('#sidebar .nav-link').forEach(link => {
-                link.addEventListener('click', (e) => {
-                    const page = link.getAttribute('data-page');
-                    if (!page) return;
-                    e.preventDefault();
-                    if (typeof window.switchPage === 'function') {
-                        window.switchPage(page);
-                    } else {
-                        document.querySelectorAll('.page-view').forEach(p => p.classList.add('hidden'));
-                        document.getElementById(`page-${page}`)?.classList.remove('hidden');
-                        window.handlePageHeaderVisibility(page);
-                    }
-                    if (window.innerWidth < 768) toggleSidebar(true);
-                });
-            });
+            }, 700);
 
             window.ZynqraStudioAnalytics.init();
             window.ZynqraNotifications.init();
-            window.ZynqraSafetyAndAds.init();
 
             const bootUser = JSON.parse(localStorage.getItem('zynqra_user') || 'null');
             if (bootUser && bootUser.email) {
@@ -3385,7 +2756,7 @@
                 selectedFile = file;
                 const url = URL.createObjectURL(file);
                 selectedCard.classList.add('active');
-                document.getElementById('fileNameText').textContent = window.sanitizeHTML(file.name);
+                document.getElementById('fileNameText').textContent = file.name;
                 document.getElementById('fileInfoText').textContent = `${(file.size / (1024 * 1024)).toFixed(1)} MB • ${studioMode.toUpperCase()}`;
 
                 const miniVideo = document.getElementById('miniVideoThumb');
@@ -3503,9 +2874,8 @@
             document.getElementById('toolTextBtn')?.addEventListener('click', () => {
                 const txt = prompt("Enter overlay text for your video:", draggableText.textContent || "");
                 if (txt !== null) {
-                    const cleanTxt = window.sanitizeHTML(txt.trim());
-                    draggableText.textContent = cleanTxt;
-                    draggableText.style.display = cleanTxt ? 'block' : 'none';
+                    draggableText.textContent = txt.trim();
+                    draggableText.style.display = txt.trim() ? 'block' : 'none';
                 }
             });
 
@@ -3583,8 +2953,9 @@
                 el.textContent = audOptions[(audOptions.indexOf(el.textContent) + 1) % audOptions.length];
             });
 
+            // PUBLISH WITH AUTOMATIC NSFW/EXPLICIT BLOCKING & FOLLOWER NOTIFICATIONS
             document.getElementById('publishBtn')?.addEventListener('click', async () => {
-                const currentUser = (window.firebase && window.firebase.auth && window.firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
                 if (!currentUser) { alert("Please sign in before uploading or publishing."); return; }
 
                 const isAllowed = await window.ZynqraSecurityGuard.verifyUserNotBanned(currentUser.email);
@@ -3612,9 +2983,8 @@
 
                     let mediaUrl = '';
                     if (selectedFile && firebase.storage) {
-                        const safeFileName = selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
                         const folder = isNSFW ? 'quarantine_nsfw' : (studioMode === 'short' ? 'shorts' : (studioMode === 'post' ? 'posts' : 'videos'));
-                        const storageRef = firebase.storage().ref(`${folder}/${Date.now()}_${safeFileName}`);
+                        const storageRef = firebase.storage().ref(`${folder}/${Date.now()}_${selectedFile.name}`);
                         const uploadTask = storageRef.put(selectedFile);
 
                         mediaUrl = await new Promise((resolve, reject) => {
@@ -3634,7 +3004,7 @@
                         progressPercent.textContent = '100%';
                     }
 
-                    progressStatus.textContent = "Saving directly to Firestore...";
+                    progressStatus.textContent = "Saving to database...";
                     const db = firebase.firestore();
                     const playlistName = window.sanitizeHTML(document.getElementById('playlistField').value.trim());
                     const visibility = isNSFW ? 'Private' : document.getElementById('visibilityText').textContent;
@@ -3675,15 +3045,18 @@
                     }
 
                     if (isNSFW) {
-                        await db.collection('safety_flags').add({
-                            type: 'adult_nsfw_hidden',
+                        await db.collection('admin_reports').add({
                             contentId: createdDocRef ? createdDocRef.id : '',
+                            contentCollection: studioMode === 'post' ? 'posts' : 'videos',
                             title: caption || 'Flagged Upload',
+                            mediaUrl,
+                            uploaderName: window.sanitizeHTML(currentUser.displayName || 'User'),
+                            uploaderEmail: currentUser.email || '',
                             reason: textFlagged ? 'Explicit/NSFW keywords detected' : 'Explicit visual frame detected',
-                            status: 'hidden',
+                            status: 'pending',
                             createdAt: firebase.firestore.FieldValue.serverTimestamp()
                         });
-                        alert("Notice: Restricted content was automatically set to Private/Hidden.");
+                        alert("Notice: Restricted content was automatically hidden and logged for safety review.");
                     } else {
                         await window.ZynqraNotifications.notifyFollowersOnUpload({
                             creatorEmail: currentUser.email || '',
@@ -3717,7 +3090,7 @@
 
             document.getElementById('saveVideoEditBtn')?.addEventListener('click', async () => {
                 const docId = document.getElementById('editVideoDocId').value;
-                if (!docId || !window.firebase || !window.firebase.apps.length) return;
+                if (!docId || !window.firebase) return;
                 const newTitle = window.sanitizeHTML(document.getElementById('editVideoTitleInput').value.trim());
                 const newDesc = window.sanitizeHTML(document.getElementById('editVideoDescInput').value.trim());
                 const newPlaylist = window.sanitizeHTML(document.getElementById('editVideoPlaylistInput').value.trim());
@@ -3742,7 +3115,7 @@
 
             document.getElementById('deleteUploadedVideoBtn')?.addEventListener('click', async () => {
                 const docId = document.getElementById('editVideoDocId').value;
-                if (!docId || !window.firebase || !window.firebase.apps.length) return;
+                if (!docId || !window.firebase) return;
                 if (!confirm("Are you sure you want to delete this video?")) return;
                 try {
                     await firebase.firestore().collection('videos').doc(docId).delete();
@@ -3799,45 +3172,82 @@
                 document.getElementById('shortsModalSheet')?.classList.add('hidden');
             });
 
+            document.getElementById('openEditModalBtn')?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const currentUser = (window.firebase && firebase.auth().currentUser) || JSON.parse(localStorage.getItem('zynqra_user') || 'null');
+                if (!currentUser) { alert('Please sign in first!'); return; }
+                document.getElementById('editProfileModal')?.classList.remove('hidden');
+            });
+            document.getElementById('closeEditModalBtn')?.addEventListener('click', () => document.getElementById('editProfileModal')?.classList.add('hidden'));
+
+            document.getElementById('closeShareModalBtn')?.addEventListener('click', () => document.getElementById('sharePopupModal')?.classList.add('hidden'));
+            document.getElementById('copyShareLinkBtn')?.addEventListener('click', () => {
+                navigator.clipboard.writeText(window.location.href);
+                alert('Link copied to clipboard!');
+                document.getElementById('sharePopupModal')?.classList.add('hidden');
+            });
+
+            document.getElementById('headerCreatorsBtn')?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (typeof window.switchPage === 'function') window.switchPage('friends');
+                else document.querySelector('[data-page="friends"]')?.click();
+            });
+
+            // Fast category chips via event delegation + rAF
             document.getElementById('categoryChipBar')?.addEventListener('click', (e) => {
                 const chip = e.target.closest('.category-chip');
                 if (!chip) return;
-                const cat = chip.getAttribute('data-category');
-                if (cat) window.ZynqraFastCategory.applyFastFilter(cat);
+                e.preventDefault();
+                window.ZynqraFastCategory.applyFastFilter(chip.getAttribute('data-category'));
             });
 
-            window.handlePageHeaderVisibility = function(pageName) {
-                const topHeader = document.getElementById('topHeaderNavbar');
-                const mainContainer = document.getElementById('mainContainer');
-                if (pageName === 'shorts') {
-                    topHeader?.classList.add('header-hidden');
-                    mainContainer?.classList.remove('pt-16');
-                } else {
-                    topHeader?.classList.remove('header-hidden');
-                    mainContainer?.classList.add('pt-16');
-                }
-            };
-
-            const origSwitchPage = window.switchPage;
-            window.switchPage = function(pageName) {
-                if (typeof origSwitchPage === 'function') origSwitchPage(pageName);
-                window.handlePageHeaderVisibility(pageName);
-                if (pageName === 'analytics' || pageName === 'monetization') {
-                    window.ZynqraStudioAnalytics.syncStudioMetrics();
-                }
-                if (pageName === 'notifications') {
-                    window.ZynqraNotifications.listenNotifications();
-                }
-                if (pageName === 'settings') {
-                    window.ZynqraSafetyAndAds.listenUserCasesAndAds();
-                }
-            };
+            document.getElementById('bottomNavHome')?.addEventListener('click', () => {
+                document.getElementById('inlineWatchContainer')?.classList.add('hidden');
+                document.getElementById('homeDefaultFeedView')?.classList.remove('hidden');
+                const inlinePlayer = document.getElementById('inlineVideoPlayer');
+                if (inlinePlayer) { inlinePlayer.pause(); inlinePlayer.currentTime = 0; }
+            });
 
             window.renderAuthenticAccounts();
         });
+
+        window.handlePageHeaderVisibility = function(pageId) {
+            const topHeader = document.getElementById('topHeaderNavbar');
+            const bottomNav = document.getElementById('bottomNavbar');
+            if (pageId === 'messenger' || pageId === 'shorts') {
+                if (topHeader) { topHeader.classList.add('header-hidden'); topHeader.style.display = 'none'; }
+                if (bottomNav) { bottomNav.classList.remove('nav-hidden'); bottomNav.style.display = 'flex'; }
+            } else {
+                if (topHeader) { topHeader.style.display = 'flex'; topHeader.classList.remove('header-hidden'); }
+                if (bottomNav) { bottomNav.style.display = 'flex'; bottomNav.classList.remove('nav-hidden'); }
+            }
+        };
+
+        // Throttled scroll listener with requestAnimationFrame
+        let lastScrollTop = 0;
+        let scrollTicking = false;
+        window.addEventListener('scroll', () => {
+            if (scrollTicking) return;
+            scrollTicking = true;
+            requestAnimationFrame(() => {
+                const activePageEl = document.querySelector('.page-view:not(.hidden)');
+                const currentActivePageId = activePageEl ? activePageEl.id : '';
+                if (currentActivePageId !== 'page-messenger' && currentActivePageId !== 'page-shorts' && currentActivePageId !== 'page-upload') {
+                    const topHeader = document.getElementById('topHeaderNavbar');
+                    const st = window.pageYOffset || document.documentElement.scrollTop || 0;
+                    if (st > lastScrollTop && st > 50) {
+                        if (topHeader) topHeader.classList.add('header-hidden');
+                    } else if (st < lastScrollTop) {
+                        if (topHeader) topHeader.classList.remove('header-hidden');
+                    }
+                    lastScrollTop = st <= 0 ? 0 : st;
+                }
+                scrollTicking = false;
+            });
+        }, { passive: true });
     </script>
 
-    <!-- External Modular App Logic (10 Modules) -->
+    <!-- Main App Script Integration -->
     <script src="01-security.js"></script>
 <script src="02-config.js"></script>
 <script src="03-auth-switcher.js"></script>
@@ -3850,4 +3260,3 @@
 <script src="10-init-events.js"></script>
 </body>
 </html>
-
