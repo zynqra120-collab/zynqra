@@ -1,0 +1,382 @@
+// =========================================================================
+// 11-creators-directory.js - Fast Creators Directory, Follow Back, Search & Profile Clicks
+// =========================================================================
+(function () {
+    const CACHE_KEY = 'zynqra_creators_cache_v1';
+    const CACHE_TTL_MS = 2 * 60 * 1000;
+    let _creatorsCache = [];
+    let _followingSet = new Set();
+    let _followerOfMeSet = new Set();
+    let _requestedSet = new Set();
+    let _activeFilter = 'all';
+    let _searchQuery = '';
+    let _dirUnsub = null;
+
+    function _norm(email) {
+        return String(email || '').toLowerCase().trim();
+    }
+
+    function _getDb() {
+        if (typeof db !== 'undefined' && db) return db;
+        if (window.db) return window.db;
+        if (typeof firebase !== 'undefined' && typeof firebase.firestore === 'function') return firebase.firestore();
+        return null;
+    }
+
+    function _getAuth() {
+        if (typeof auth !== 'undefined' && auth) return auth;
+        if (window.auth) return window.auth;
+        if (typeof firebase !== 'undefined' && typeof firebase.auth === 'function') return firebase.auth();
+        return null;
+    }
+
+    function _myEmail() {
+        return _norm(window.currentUser?.email || _getAuth()?.currentUser?.email || '');
+    }
+
+    function _safeText(v, fallback = '') {
+        const s = String(v ?? fallback);
+        return typeof sanitizeHTML === 'function' ? sanitizeHTML(s) : s.replace(/[&<>"']/g, '');
+    }
+
+    function _safeImg(url, name) {
+        const fb = `https://ui-avatars.com/api/?name=${encodeURIComponent(name || 'Creator')}&background=0f172a&color=00f2fe`;
+        return typeof safeUrl === 'function' ? safeUrl(url, fb) : (url || fb);
+    }
+
+    function _fmtNum(n) {
+        const num = Number(n || 0);
+        return typeof formatNumber === 'function' ? formatNumber(num) : String(num);
+    }
+
+    function _readSessionCache() {
+        try {
+            const raw = sessionStorage.getItem(CACHE_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || !Array.isArray(parsed.list)) return null;
+            if (Date.now() - Number(parsed.ts || 0) > CACHE_TTL_MS) return null;
+            return parsed.list;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function _writeSessionCache(list) {
+        try {
+            sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), list: list.slice(0, 120) }));
+        } catch (e) {}
+    }
+
+    function _mergeFallbackCreators(baseMap) {
+        const vids = Array.isArray(window.globalAllVideos) ? window.globalAllVideos : [];
+        const posts = Array.isArray(window.globalAllPosts) ? window.globalAllPosts : [];
+        const pushItem = (email, name, avatar, bio) => {
+            const e = _norm(email);
+            if (!e || !e.includes('@')) return;
+            const existing = baseMap.get(e);
+            if (!existing) {
+                baseMap.set(e, {
+                    email: e,
+                    name: name || e.split('@')[0],
+                    handle: '@' + e.split('@')[0],
+                    avatar: _safeImg(avatar, name || e.split('@')[0]),
+                    bio: bio || 'Zynqra Creator',
+                    followersCount: 0,
+                    totalViews: 0,
+                    verified: false
+                });
+            }
+        };
+        vids.forEach(v => pushItem(
+            v.uploaderEmail || v.userEmail || v.email,
+            v.uploaderName || v.channelName,
+            v.uploaderAvatar || v.channelAvatar,
+            ''
+        ));
+        posts.forEach(p => pushItem(
+            p.authorEmail || p.email,
+            p.authorName,
+            p.authorAvatar,
+            ''
+        ));
+    }
+
+    async function _syncSocialSets() {
+        const dbInst = _getDb();
+        const me = _myEmail();
+        _followingSet = new Set();
+        _followerOfMeSet = new Set();
+        _requestedSet = new Set();
+        if (!dbInst || !me) return;
+
+        try {
+            const [followersOfMeSnap, reqSnap] = await Promise.all([
+                dbInst.collection('users').doc(me).collection('followers').get().catch(() => null),
+                dbInst.collection('messageRequests').where('fromEmail', '==', me).get().catch(() => null)
+            ]);
+            if (followersOfMeSnap) {
+                followersOfMeSnap.forEach(d => _followerOfMeSet.add(_norm(d.id)));
+            }
+            if (reqSnap) {
+                reqSnap.forEach(d => {
+                    const r = d.data() || {};
+                    if (r.status === 'pending' || r.status === 'accepted') {
+                        _requestedSet.add(_norm(r.toEmail));
+                    }
+                });
+            }
+
+            const checkList = _creatorsCache.slice(0, 40);
+            await Promise.all(checkList.map(async (u) => {
+                if (!u.email || u.email === me) return;
+                const d = await dbInst.collection('users').doc(u.email).collection('followers').doc(me).get().catch(() => null);
+                if (d && d.exists) _followingSet.add(u.email);
+            }));
+        } catch (e) {}
+    }
+
+    function _ensureDirectoryContainer() {
+        let page = document.getElementById('page-creators') || document.getElementById('page-creators-views');
+        if (!page) {
+            const main = document.querySelector('main') || document.body;
+            page = document.createElement('section');
+            page.id = 'page-creators';
+            page.className = 'hidden w-full min-h-screen bg-[#0b0f17] text-white pb-24';
+            main.appendChild(page);
+        }
+        return page;
+    }
+
+    function _renderDirectoryCards() {
+        const listEl = document.getElementById('zynqraCreatorsList');
+        if (!listEl) return;
+
+        const me = _myEmail();
+        const q = _searchQuery.trim().toLowerCase();
+
+        const filtered = _creatorsCache.filter(u => {
+            if (!u || !u.email) return false;
+            if (_activeFilter === 'following' && !_followingSet.has(u.email)) return false;
+            if (_activeFilter === 'followers' && !_followerOfMeSet.has(u.email)) return false;
+            if (!q) return true;
+            const hay = `${u.name} ${u.handle} ${u.email} ${u.bio}`.toLowerCase();
+            return hay.includes(q);
+        });
+
+        if (filtered.length === 0) {
+            listEl.innerHTML = `<div class="col-span-full text-center py-12 text-gray-400 text-xs">No creators found.</div>`;
+            return;
+        }
+
+        listEl.innerHTML = filtered.map(u => {
+            const isSelf = me && u.email === me;
+            const isFollowing = _followingSet.has(u.email);
+            const followsMe = _followerOfMeSet.has(u.email);
+            const isReq = _requestedSet.has(u.email);
+
+            const followLabel = isFollowing ? 'Following' : (followsMe ? 'Follow Back' : 'Follow');
+            const followClass = isFollowing
+                ? 'bg-white/15 text-white border border-white/15'
+                : (followsMe ? 'bg-cyan-400 text-black' : 'bg-white text-black');
+
+            return `
+                <div class="bg-[#121824] border border-white/10 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-cyan-400/40 transition">
+                    <div class="flex items-center gap-3 cursor-pointer" onclick="window.openExternalProfileByEmail('${u.email}')">
+                        <img src="${_safeImg(u.avatar, u.name)}" alt="${_safeText(u.name)}" loading="lazy" class="w-12 h-12 rounded-full object-cover border border-emerald-400/60 shrink-0">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <p class="text-sm font-bold text-white truncate">${_safeText(u.name)}</p>
+                                ${u.verified ? '<i class="fa-solid fa-circle-check text-cyan-400 text-xs"></i>' : ''}
+                                ${followsMe && !isSelf ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">Follows you</span>' : ''}
+                            </div>
+                            <p class="text-[11px] text-gray-400 truncate">${_safeText(u.handle || '@' + u.email.split('@')[0])}</p>
+                            <p class="text-[11px] text-cyan-300/90 mt-0.5">${_fmtNum(u.followersCount)} followers • ${_fmtNum(u.totalViews)} views</p>
+                        </div>
+                    </div>
+                    ${!isSelf ? `
+                        <div class="flex items-center gap-2">
+                            <button type="button" data-follow-email="${u.email}" onclick="window.zynqraDirToggleFollow('${u.email}', this)" class="flex-1 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${followClass}">
+                                ${followLabel}
+                            </button>
+                            <button type="button" data-req-email="${u.email}" onclick="window.zynqraDirSendRequest('${u.email}', this)" class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 hover:bg-cyan-500/25'}">
+                                <i class="fa-solid fa-paper-plane mr-1"></i>${isReq ? 'Requested' : 'Request'}
+                            </button>
+                        </div>
+                    ` : `
+                        <button type="button" onclick="switchPage('profile')" class="w-full py-2 rounded-xl text-xs font-bold bg-white/10 text-cyan-300 cursor-pointer">
+                            View My Channel
+                        </button>
+                    `}
+                </div>
+            `;
+        }).join('');
+    }
+
+    function _renderDirectoryShell() {
+        const page = _ensureDirectoryContainer();
+        page.innerHTML = `
+            <div class="max-w-5xl mx-auto px-4 pt-4 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-lg font-black text-white flex items-center gap-2">
+                            <i class="fa-solid fa-users text-cyan-400"></i> Creators & Profile Views
+                        </h2>
+                        <p class="text-xs text-gray-400">Instant search, follow back, and message requests</p>
+                    </div>
+                    <div class="relative w-full sm:w-72">
+                        <i class="fa-solid fa-magnifying-glass text-gray-400 text-xs absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                        <input id="zynqraCreatorSearchInput" type="search" value="${_safeText(_searchQuery)}" placeholder="Search name, @handle, email..." class="w-full pl-9 pr-3 py-2 rounded-xl bg-[#121824] border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400">
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2 overflow-x-auto pb-1">
+                    <button type="button" data-dir-filter="all" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${_activeFilter === 'all' ? 'bg-cyan-400 text-black' : 'bg-white/10 text-gray-200'}">All Creators</button>
+                    <button type="button" data-dir-filter="followers" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${_activeFilter === 'followers' ? 'bg-cyan-400 text-black' : 'bg-white/10 text-gray-200'}">Follow Back</button>
+                    <button type="button" data-dir-filter="following" class="zynqra-dir-tab px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${_activeFilter === 'following' ? 'bg-cyan-400 text-black' : 'bg-white/10 text-gray-200'}">Following</button>
+                </div>
+
+                <div id="zynqraCreatorsList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+            </div>
+        `;
+
+        const input = document.getElementById('zynqraCreatorSearchInput');
+        if (input) {
+            input.addEventListener('input', (e) => {
+                _searchQuery = e.target.value || '';
+                _renderDirectoryCards();
+            });
+        }
+
+        page.querySelectorAll('.zynqra-dir-tab').forEach(btn => {
+            btn.addEventListener('click', () => {
+                _activeFilter = btn.getAttribute('data-dir-filter') || 'all';
+                _renderDirectoryShell();
+                _renderDirectoryCards();
+            });
+        });
+    }
+
+    async function loadCreatorsDirectory(forceRefresh = false) {
+        _renderDirectoryShell();
+
+        const cached = !forceRefresh ? _readSessionCache() : null;
+        if (cached && cached.length) {
+            _creatorsCache = cached;
+            _renderDirectoryCards();
+        } else {
+            const map = new Map();
+            _mergeFallbackCreators(map);
+            _creatorsCache = Array.from(map.values());
+            _renderDirectoryCards();
+        }
+
+        const dbInst = _getDb();
+        if (!dbInst) return;
+
+        if (_dirUnsub) {
+            try { _dirUnsub(); } catch (e) {}
+            _dirUnsub = null;
+        }
+
+        _dirUnsub = dbInst.collection('users').limit(120).onSnapshot(async (snap) => {
+            const map = new Map();
+            snap.forEach(doc => {
+                const d = doc.data() || {};
+                const email = _norm(d.email || doc.id);
+                if (!email || !email.includes('@')) return;
+                const name = d.name || email.split('@')[0];
+                map.set(email, {
+                    email,
+                    name,
+                    handle: d.handle || '@' + email.split('@')[0],
+                    avatar: _safeImg(d.avatar, name),
+                    bio: d.bio || '',
+                    followersCount: Number(d.followersCount ?? d.subs ?? 0),
+                    totalViews: Number(d.totalViews || 0),
+                    verified: Boolean(d.verified)
+                });
+            });
+            _mergeFallbackCreators(map);
+            _creatorsCache = Array.from(map.values());
+            _writeSessionCache(_creatorsCache);
+            await _syncSocialSets();
+            _renderDirectoryCards();
+        }, () => {});
+    }
+
+    window.zynqraDirToggleFollow = async function (targetEmail, btnEl) {
+        const cleanTarget = _norm(targetEmail);
+        const me = _myEmail();
+        if (!me) {
+            if (typeof window.triggerGoogleLogin === 'function') window.triggerGoogleLogin();
+            return;
+        }
+        if (!cleanTarget || me === cleanTarget) return;
+
+        if (typeof window.toggleFollowUser === 'function') {
+            await window.toggleFollowUser(cleanTarget, btnEl);
+        }
+        await _syncSocialSets();
+        _renderDirectoryCards();
+    };
+
+    window.zynqraDirSendRequest = async function (targetEmail, btnEl) {
+        const cleanTarget = _norm(targetEmail);
+        const me = _myEmail();
+        if (!me) {
+            if (typeof window.triggerGoogleLogin === 'function') window.triggerGoogleLogin();
+            return;
+        }
+        if (!cleanTarget || me === cleanTarget) return;
+
+        if (typeof window.sendMessageRequestFromProfile === 'function') {
+            await window.sendMessageRequestFromProfile(cleanTarget);
+        }
+        _requestedSet.add(cleanTarget);
+        if (btnEl) {
+            btnEl.innerHTML = '<i class="fa-solid fa-paper-plane mr-1"></i>Requested';
+        }
+    };
+
+    window.openCreatorsDirectoryPage = function () {
+        const page = _ensureDirectoryContainer();
+        document.querySelectorAll('[id^="page-"]').forEach(el => {
+            if (el.id.startsWith('page-')) el.classList.add('hidden');
+        });
+        page.classList.remove('hidden');
+        loadCreatorsDirectory(false);
+    };
+
+    // Global Profile Click Interceptor for Videos, Shorts & Messenger
+    document.addEventListener('click', (e) => {
+        const target = e.target.closest('[data-profile-email], [data-author-email], [data-uploader-email]');
+        if (!target) return;
+        const email = _norm(
+            target.getAttribute('data-profile-email') ||
+            target.getAttribute('data-author-email') ||
+            target.getAttribute('data-uploader-email')
+        );
+        if (!email || !email.includes('@')) return;
+        if (typeof window.openExternalProfileByEmail === 'function') {
+            e.preventDefault();
+            e.stopPropagation();
+            window.openExternalProfileByEmail(email);
+        }
+    }, true);
+
+    // Hook into sidebar / header "Creators & Profile Views" triggers
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('a, button, div');
+        if (!btn) return;
+        const txt = (btn.textContent || '').trim().toLowerCase();
+        if (txt === 'creators & profile views' || btn.id === 'navCreatorsBtn' || btn.hasAttribute('data-creators-nav')) {
+            e.preventDefault();
+            window.openCreatorsDirectoryPage();
+        }
+    });
+
+    window.loadCreatorsDirectory = loadCreatorsDirectory;
+})();
+
+
