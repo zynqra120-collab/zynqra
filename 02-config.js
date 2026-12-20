@@ -2,13 +2,13 @@
 // 02-config.js - Firebase Config, Endpoints, Global State & Common Helpers
 // =========================================================================
 const firebaseConfig = {
-    apiKey: "AIzaSyC4_RGOzHvkjK24g4h-CtYhuwnUnvcVrg8",
-    authDomain: "zynqra-f832d.firebaseapp.com",
-    projectId: "zynqra-f832d",
-    storageBucket: "zynqra-f832d.firebasestorage.app",
-    messagingSenderId: "542368091275",
-    appId: "1:542368091275:web:0e2e4bb1c9239ed2c6188e",
-    measurementId: "G-R4TFWEMJ3T"
+  apiKey: "AIzaSyD-8B1tvHkL0M4qBARqhQW6ajCVPC_UbGQ",
+  authDomain: "zynqra-d479d.firebaseapp.com",
+  projectId: "zynqra-d479d",
+  storageBucket: "zynqra-d479d.firebasestorage.app",
+  messagingSenderId: "1049370383166",
+  appId: "1:1049370383166:web:929e47c0dd66344ea4926f",
+  measurementId: "G-CCGC1T0LG4"
 };
 
 if (!firebase.apps.length) {
