@@ -45,53 +45,154 @@ function _zynqraVerifySessionIntegrity(firebaseUser) {
 function _zynqraGetActiveAvatarAndName() {
     const authInst = _zynqraGetAuth();
     const liveAuthUser = authInst?.currentUser || null;
-    const activeUser = (liveAuthUser && currentUser) ? currentUser : null;
-    if (!activeUser) return null;
+    if (!liveAuthUser) return null;
 
-    const cleanEmail = String(liveAuthUser.email || activeUser.email || '').toLowerCase().trim();
+    const cleanEmail = String(liveAuthUser.email || currentUser?.email || '').toLowerCase().trim();
+    if (!cleanEmail) return null;
+
+    let savedAccounts = [];
+    try {
+        savedAccounts = JSON.parse(localStorage.getItem('zynqra_saved_accounts') || '[]');
+    } catch (e) {
+        savedAccounts = [];
+    }
+    const cachedAcc = Array.isArray(savedAccounts)
+        ? savedAccounts.find(acc => acc && String(acc.email || '').toLowerCase().trim() === cleanEmail)
+        : null;
+
+    const fallbackName = sanitizeHTML(
+        currentUser?.name ||
+        liveAuthUser.displayName ||
+        cachedAcc?.name ||
+        cleanEmail.split('@')[0] ||
+        'Creator'
+    );
+
+    const savedAvatar = localStorage.getItem(`zynqra_avatar_${cleanEmail}`);
+    const fallbackAvatar = safeUrl(
+        currentUser?.avatar || savedAvatar || liveAuthUser.photoURL || cachedAcc?.avatar,
+        `https://ui-avatars.com/api/?name=${encodeURIComponent(fallbackName)}&background=0f172a&color=00f2fe`
+    );
+
+    const activeUser = currentUser || {
+        name: fallbackName,
+        email: cleanEmail,
+        avatar: fallbackAvatar,
+        followersCount: 0,
+        subs: 0,
+        channels: []
+    };
+
     const userChannels = Array.isArray(activeUser.channels) && activeUser.channels.length > 0
         ? activeUser.channels
         : [{
             id: 'primary',
-            name: activeUser.name,
+            name: activeUser.name || fallbackName,
             handle: `@${cleanEmail.split('@')[0]}`,
-            avatar: safeUrl(activeUser.avatar, 'https://ui-avatars.com/api/?name=Creator&background=181818&color=00f2fe'),
+            avatar: safeUrl(activeUser.avatar, fallbackAvatar),
             subscribersCount: Number(activeUser.followersCount || activeUser.subs || 0)
         }];
 
     const savedChannelId = localStorage.getItem(`zynqra_active_channel_${cleanEmail}`) || 'primary';
     activeChannelContext = userChannels.find(c => c.id === savedChannelId) || userChannels[0];
 
-    const name = isIncognitoMode ? 'Incognito Viewer' : (activeChannelContext?.name || activeUser.name || 'Creator');
+    const name = isIncognitoMode ? 'Incognito Viewer' : (activeChannelContext?.name || activeUser.name || fallbackName);
     const avatar = isIncognitoMode
         ? 'https://ui-avatars.com/api/?name=Incognito&background=272727&color=ffffff'
-        : safeUrl(activeChannelContext?.avatar || activeUser.avatar, 'https://ui-avatars.com/api/?name=Creator&background=181818&color=00f2fe');
+        : safeUrl(activeChannelContext?.avatar || activeUser.avatar, fallbackAvatar);
 
-    return { cleanEmail, userChannels, name, avatar };
+    return { cleanEmail, userChannels, name, avatar, activeUser };
+}
+
+function _zynqraForceSyncSidebarAndHeader(activeDisplayName, activeDisplayAvatar, cleanEmail) {
+    const safeAv = safeUrl(
+        activeDisplayAvatar,
+        `https://ui-avatars.com/api/?name=${encodeURIComponent(activeDisplayName || 'Creator')}&background=0f172a&color=00f2fe`
+    );
+
+    const sidebarAvatar = document.getElementById('sidebarAccountAvatar');
+    const sidebarName = document.getElementById('sidebarAccountName');
+    const sidebarEmail = document.getElementById('sidebarAccountEmail');
+
+    if (sidebarAvatar) {
+        if (sidebarAvatar.tagName === 'IMG') {
+            sidebarAvatar.src = safeAv;
+        } else {
+            const img = document.createElement('img');
+            img.id = 'sidebarAccountAvatar';
+            img.src = safeAv;
+            img.alt = 'Profile';
+            img.className = sidebarAvatar.className || 'w-10 h-10 rounded-full object-cover border border-emerald-400';
+            sidebarAvatar.replaceWith(img);
+        }
+    }
+    if (sidebarName) sidebarName.innerText = activeDisplayName;
+    if (sidebarEmail) sidebarEmail.innerText = isIncognitoMode ? 'Incognito mode active' : cleanEmail;
+
+    const authContainer = document.getElementById('authContainer');
+    const shortName = sanitizeHTML(String(activeDisplayName || 'Creator').split(' ')[0]);
+
+    if (authContainer) {
+        authContainer.querySelectorAll('#googleLoginBtn, [data-google-login]').forEach((el) => el.remove());
+        authContainer.innerHTML = `
+            <div class="flex items-center space-x-2 relative">
+                <div id="userProfileHeader" class="flex items-center space-x-2 cursor-pointer bg-[#141b24] hover:bg-[#1d2734] border ${isIncognitoMode ? 'border-amber-400' : 'border-emerald-400/80'} px-2.5 py-1 rounded-full shadow-lg transition" onclick="toggleAccountSwitcherDropdown(event)">
+                    <div class="relative shrink-0">
+                        <img src="${escapeAttr(safeAv)}" alt="Profile" class="w-7 h-7 rounded-full object-cover border border-emerald-400">
+                        <span class="w-2.5 h-2.5 rounded-full ${isIncognitoMode ? 'bg-amber-400' : 'bg-emerald-400'} border border-[#141b24] absolute -bottom-0.5 -right-0.5"></span>
+                    </div>
+                    <span class="text-xs font-bold ${isIncognitoMode ? 'text-amber-300' : 'text-white'} hidden sm:inline max-w-[95px] truncate">${shortName}</span>
+                    <i class="fa-solid fa-chevron-down text-[10px] text-gray-300"></i>
+                </div>
+            </div>
+        `;
+    }
 }
 
 window.syncProfileAvatarEverywhere = function (newAvatarUrl, newName = null) {
     const authInst = _zynqraGetAuth();
     const liveAuthUser = authInst?.currentUser;
-    if (!liveAuthUser || !currentUser) return;
+    if (!liveAuthUser) return;
 
-    const safeAv = safeUrl(newAvatarUrl, currentUser.avatar);
-    const cleanEmail = String(liveAuthUser.email || currentUser.email).toLowerCase().trim();
+    const cleanEmail = String(liveAuthUser.email || currentUser?.email || '').toLowerCase().trim();
+    if (!cleanEmail) return;
 
-    currentUser.avatar = safeAv;
+    const safeAv = safeUrl(newAvatarUrl, currentUser?.avatar || liveAuthUser.photoURL);
+    const baseUser = currentUser || {
+        name: sanitizeHTML(newName || liveAuthUser.displayName || cleanEmail.split('@')[0]),
+        email: cleanEmail,
+        avatar: safeAv,
+        channels: []
+    };
+
+    baseUser.avatar = safeAv;
     if (newName && String(newName).trim()) {
-        currentUser.name = sanitizeHTML(String(newName).trim());
+        baseUser.name = sanitizeHTML(String(newName).trim());
     }
-    if (Array.isArray(currentUser.channels) && currentUser.channels.length > 0) {
+    if (Array.isArray(baseUser.channels) && baseUser.channels.length > 0) {
         const activeId = activeChannelContext?.id || 'primary';
-        currentUser.channels = currentUser.channels.map(ch =>
+        baseUser.channels = baseUser.channels.map(ch =>
             ch.id === activeId
                 ? { ...ch, avatar: safeAv, ...(newName ? { name: sanitizeHTML(String(newName).trim()) } : {}) }
                 : ch
         );
     }
-    _zynqraSyncCurrentUserRef(currentUser);
+    _zynqraSyncCurrentUserRef(baseUser);
     localStorage.setItem(`zynqra_avatar_${cleanEmail}`, safeAv);
+    if (baseUser.name) {
+        localStorage.setItem(`zynqra_name_${cleanEmail}`, baseUser.name);
+    }
+
+    try {
+        const savedAccounts = JSON.parse(localStorage.getItem('zynqra_saved_accounts') || '[]');
+        const updated = savedAccounts.map(acc =>
+            acc && String(acc.email || '').toLowerCase().trim() === cleanEmail
+                ? { ...acc, avatar: safeAv, ...(baseUser.name ? { name: baseUser.name } : {}) }
+                : acc
+        );
+        localStorage.setItem('zynqra_saved_accounts', JSON.stringify(updated.slice(0, 8)));
+    } catch (e) {}
+
     updateAccountSwitcherUI();
 };
 
@@ -271,8 +372,24 @@ window.submitZynqraEmailAuth = async function (e) {
             if (cred?.user) {
                 await cred.user.updateProfile({ displayName: cleanName }).catch(() => {});
                 await cred.user.sendEmailVerification().catch(() => {});
+                const avatarDefault = `https://ui-avatars.com/api/?name=${encodeURIComponent(cleanName)}&background=0f172a&color=00f2fe`;
+                _zynqraSyncCurrentUserRef({
+                    name: cleanName,
+                    email,
+                    avatar: avatarDefault,
+                    followersCount: 0,
+                    subs: 0,
+                    channels: [{
+                        id: 'primary',
+                        name: cleanName,
+                        handle: `@${email.split('@')[0]}`,
+                        avatar: avatarDefault,
+                        subscribersCount: 0
+                    }]
+                });
+                localStorage.setItem(`zynqra_avatar_${email}`, avatarDefault);
+                _zynqraForceSyncSidebarAndHeader(cleanName, avatarDefault, email);
                 if (dbInst) {
-                    const avatarDefault = `https://ui-avatars.com/api/?name=${encodeURIComponent(cleanName)}&background=0f172a&color=00f2fe`;
                     const payload = _zynqraSanitizeProfilePayload({
                         name: cleanName,
                         email,
@@ -290,12 +407,13 @@ window.submitZynqraEmailAuth = async function (e) {
                     await dbInst.collection('users').doc(email).set(payload, { merge: true }).catch(() => {});
                 }
             }
-            showToast('Account created! You can now sign in with your email & password.');
+            showToast('Account created! You are now signed in.');
         } else {
             await authInst.signInWithEmailAndPassword(email, password);
             showToast('Signed in successfully!');
         }
         window.closeZynqraAuthModal();
+        updateAccountSwitcherUI();
     } catch (err) {
         const code = err?.code || '';
         const friendly = code === 'auth/email-already-in-use'
@@ -332,7 +450,7 @@ function _zynqraHideOrReplaceEverySignInGate(avatarUrl, displayName) {
         const wrap = document.createElement('button');
         wrap.type = 'button';
         wrap.onclick = (e) => toggleAccountSwitcherDropdown(e);
-        wrap.className = 'flex items-center space-x-1.5 bg-[#1b222c] hover:bg-[#242d3a] border border-emerald-400/70 px-2.5 py-1 rounded-full shadow-lg transition cursor-pointer';
+        wrap.className = 'flex items-center space-x-1.5 bg-[#141b24] hover:bg-[#1d2734] border border-emerald-400/70 px-2.5 py-1 rounded-full shadow-lg transition cursor-pointer';
         wrap.innerHTML = `
             <img src="${escapeAttr(safeAv)}" alt="Profile" class="w-6 h-6 rounded-full object-cover border border-emerald-400">
             <span class="text-xs font-bold text-white hidden sm:inline max-w-[90px] truncate">${shortName}</span>
@@ -356,7 +474,7 @@ function _zynqraStartAuthGateObserver() {
     if (window._zynqraAuthGateObserver || !document.body) return;
     const observer = new MutationObserver(() => {
         const info = _zynqraGetActiveAvatarAndName();
-        if (info && currentUser) {
+        if (info) {
             _zynqraHideOrReplaceEverySignInGate(info.avatar, info.name);
         }
     });
@@ -449,36 +567,19 @@ function updateAccountSwitcherUI() {
     let savedAccounts = JSON.parse(localStorage.getItem('zynqra_saved_accounts') || '[]');
     const activeInfo = _zynqraGetActiveAvatarAndName();
 
-    if (activeInfo && currentUser) {
-        const { cleanEmail, userChannels, name: activeDisplayName, avatar: activeDisplayAvatar } = activeInfo;
+    if (activeInfo) {
+        const { cleanEmail, userChannels, name: activeDisplayName, avatar: activeDisplayAvatar, activeUser } = activeInfo;
 
         savedAccounts = savedAccounts.filter(acc => acc && acc.email && acc.email !== cleanEmail);
         savedAccounts.unshift({
-            name: currentUser.name,
+            name: activeUser.name || activeDisplayName,
             email: cleanEmail,
-            avatar: safeUrl(currentUser.avatar, activeDisplayAvatar),
+            avatar: safeUrl(activeUser.avatar, activeDisplayAvatar),
             channelsCount: userChannels.length
         });
         localStorage.setItem('zynqra_saved_accounts', JSON.stringify(savedAccounts.slice(0, 8)));
 
-        if (sidebarAvatar) sidebarAvatar.src = activeDisplayAvatar;
-        if (sidebarName) sidebarName.innerText = activeDisplayName;
-        if (sidebarEmail) sidebarEmail.innerText = isIncognitoMode ? 'Incognito mode active' : cleanEmail;
-
-        if (authContainer) {
-            authContainer.innerHTML = `
-                <div class="flex items-center space-x-2 relative">
-                    <div id="userProfileHeader" class="flex items-center space-x-2 cursor-pointer bg-[#1b222c] hover:bg-[#242d3a] border ${isIncognitoMode ? 'border-amber-400' : 'border-emerald-400/80'} px-2.5 py-1 rounded-full shadow-lg transition" onclick="toggleAccountSwitcherDropdown(event)">
-                        <div class="relative">
-                            <img src="${escapeAttr(activeDisplayAvatar)}" alt="Profile" class="w-7 h-7 rounded-full object-cover border border-emerald-400">
-                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 border border-[#1b222c] absolute -bottom-0.5 -right-0.5"></span>
-                        </div>
-                        <span class="text-xs font-bold ${isIncognitoMode ? 'text-amber-300' : 'text-white'} hidden sm:inline max-w-[95px] truncate">${sanitizeHTML(String(activeDisplayName).split(' ')[0])}</span>
-                        <i class="fa-solid fa-chevron-down text-[10px] text-gray-300"></i>
-                    </div>
-                </div>
-            `;
-        }
+        _zynqraForceSyncSidebarAndHeader(activeDisplayName, activeDisplayAvatar, cleanEmail);
         _zynqraHideOrReplaceEverySignInGate(activeDisplayAvatar, activeDisplayName);
 
         if (switcherDropdown) {
@@ -497,17 +598,17 @@ function updateAccountSwitcherUI() {
                 <div class="max-h-[75vh] overflow-y-auto divide-y divide-white/10">
                     <div class="p-3.5 space-y-2.5">
                         <div>
-                            <p class="text-white text-xs font-bold">${sanitizeHTML(currentUser.name)}</p>
+                            <p class="text-white text-xs font-bold">${sanitizeHTML(activeUser.name || activeDisplayName)}</p>
                             <p class="text-[11px] text-gray-400 truncate">${sanitizeHTML(cleanEmail)}</p>
                         </div>
                         <div class="space-y-1.5 pt-1">
                             ${userChannels.map(ch => {
                                 const isSelected = !isIncognitoMode && activeChannelContext && activeChannelContext.id === ch.id;
-                                const subCount = ch.id === 'primary' ? Number(currentUser.followersCount || currentUser.subs || 0) : Number(ch.subscribersCount || 0);
+                                const subCount = ch.id === 'primary' ? Number(activeUser.followersCount || activeUser.subs || 0) : Number(ch.subscribersCount || 0);
                                 return `
                                     <div onclick="selectUserBrandChannel('${escapeAttr(ch.id)}')" class="flex items-center justify-between p-2 rounded-xl hover:bg-white/10 cursor-pointer transition ${isSelected ? 'bg-white/10' : ''}">
                                         <div class="flex items-center space-x-3 min-w-0">
-                                            <img src="${escapeAttr(safeUrl(ch.avatar, currentUser.avatar))}" class="w-9 h-9 rounded-full object-cover border border-white/15 shrink-0">
+                                            <img src="${escapeAttr(safeUrl(ch.avatar, activeDisplayAvatar))}" class="w-9 h-9 rounded-full object-cover border border-white/15 shrink-0">
                                             <div class="min-w-0">
                                                 <p class="text-white text-xs font-bold truncate">${sanitizeHTML(ch.name)}</p>
                                                 <p class="text-[10px] text-gray-400 truncate">${sanitizeHTML(ch.handle || '')} ${subCount > 0 ? `• ${formatNumber(subCount)} followers` : ''}</p>
@@ -560,7 +661,9 @@ function updateAccountSwitcherUI() {
             `;
         }
     } else {
-        if (sidebarAvatar) sidebarAvatar.src = 'https://ui-avatars.com/api/?name=Guest&background=181818&color=00f2fe';
+        if (sidebarAvatar && sidebarAvatar.tagName === 'IMG') {
+            sidebarAvatar.src = 'https://ui-avatars.com/api/?name=Guest&background=181818&color=00f2fe';
+        }
         if (sidebarName) sidebarName.innerText = 'Guest User';
         if (sidebarEmail) sidebarEmail.innerText = 'Watch freely • Google Sign-In';
 
@@ -574,6 +677,13 @@ function updateAccountSwitcherUI() {
     }
     removeRedLiveButtonFromHeader();
 }
+
+window.addEventListener('storage', (e) => {
+    if (!e.key) return;
+    if (e.key.startsWith('zynqra_avatar_') || e.key.startsWith('zynqra_name_') || e.key.startsWith('zynqra_active_channel_')) {
+        updateAccountSwitcherUI();
+    }
+});
 
 window.selectUserBrandChannel = function (channelId) {
     const authInst = _zynqraGetAuth();
@@ -650,7 +760,7 @@ window.openCreateBrandChannelModal = async function () {
 window.toggleAccountSwitcherDropdown = function (e) {
     if (e) e.stopPropagation();
     const authInst = _zynqraGetAuth();
-    if (!authInst?.currentUser || !currentUser) {
+    if (!authInst?.currentUser) {
         window.openZynqraAuthModal('login');
         return;
     }
@@ -759,6 +869,13 @@ function setupFirebaseAuthState() {
 
         if (user && _zynqraVerifySessionIntegrity(user)) {
             const cleanEmail = String(user.email).toLowerCase().trim();
+            const instantName = sanitizeHTML(user.displayName || localStorage.getItem(`zynqra_name_${cleanEmail}`) || cleanEmail.split('@')[0]);
+            const instantAvatar = safeUrl(
+                localStorage.getItem(`zynqra_avatar_${cleanEmail}`) || user.photoURL,
+                `https://ui-avatars.com/api/?name=${encodeURIComponent(instantName)}&background=0f172a&color=00f2fe`
+            );
+            _zynqraForceSyncSidebarAndHeader(instantName, instantAvatar, cleanEmail);
+
             const userRef = dbInst ? dbInst.collection("users").doc(cleanEmail) : null;
             const doc = userRef ? await userRef.get() : { exists: false };
             const verifiedFollowers = typeof verifyAndSyncAuthenticFollowers === 'function'
@@ -777,6 +894,8 @@ function setupFirebaseAuthState() {
                     subs: verifiedFollowers
                 };
                 _zynqraSyncCurrentUserRef(syncedUser);
+                localStorage.setItem(`zynqra_avatar_${cleanEmail}`, syncedUser.avatar);
+                localStorage.setItem(`zynqra_name_${cleanEmail}`, syncedUser.name);
                 if (userRef && (!existingData.name || !existingData.avatar)) {
                     await userRef.set({
                         name: currentUser.name,
@@ -812,6 +931,8 @@ function setupFirebaseAuthState() {
                     }]
                 };
                 _zynqraSyncCurrentUserRef(newUser);
+                localStorage.setItem(`zynqra_avatar_${cleanEmail}`, newUser.avatar);
+                localStorage.setItem(`zynqra_name_${cleanEmail}`, newUser.name);
                 if (userRef) {
                     await userRef.set(_zynqraSanitizeProfilePayload(newUser), { merge: true }).catch(() => {});
                 }
