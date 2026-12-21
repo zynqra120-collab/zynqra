@@ -385,12 +385,14 @@
         if (!dbInst) return;
 
         try {
-            const [uDoc, vSnap] = await Promise.all([
+            const [uDoc, vSnap, fSnap] = await Promise.all([
                 dbInst.collection('users').doc(clean).get().catch(() => null),
-                dbInst.collection('videos').where('uploaderEmail', '==', clean).limit(40).get().catch(() => null)
+                dbInst.collection('videos').where('uploaderEmail', '==', clean).limit(40).get().catch(() => null),
+                dbInst.collection('users').doc(clean).collection('followers').get().catch(() => null)
             ]);
             if (uDoc && uDoc.exists) {
                 const d = uDoc.data() || {};
+                const liveFollowers = fSnap ? fSnap.size : Number(d.followersCount ?? d.subs ?? userObj.followersCount ?? 0);
                 userObj = {
                     email: clean,
                     name: d.name || userObj.name,
@@ -398,7 +400,7 @@
                     avatar: _safeImg(d.avatar, d.name || userObj.name),
                     banner: _safeBanner(d.banner || userObj.banner),
                     bio: d.bio || userObj.bio || '',
-                    followersCount: Number(d.followersCount ?? d.subs ?? userObj.followersCount ?? 0),
+                    followersCount: liveFollowers,
                     followingCount: Number(d.followingCount ?? userObj.followingCount ?? 0),
                     totalViews: Number(d.totalViews || userObj.totalViews || 0),
                     verified: Boolean(d.verified)
@@ -428,17 +430,25 @@
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
         }
-        if (dbInst && reqId) {
-            await dbInst.collection('messageRequests').doc(reqId).set({
+        if (dbInst) {
+            const batchPayload = {
                 status: 'accepted',
+                acceptedBy: me,
                 acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true }).catch(() => {});
+            };
+            if (reqId) {
+                await dbInst.collection('messageRequests').doc(reqId).set(batchPayload, { merge: true }).catch(() => {});
+            }
             if (me && cleanPeer) {
                 await dbInst.collection('messageRequests').doc(`${cleanPeer}_${me}`).set({
                     fromEmail: cleanPeer,
                     toEmail: me,
-                    status: 'accepted',
-                    acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
+                    ...batchPayload
+                }, { merge: true }).catch(() => {});
+                await dbInst.collection('messageRequests').doc(`${me}_${cleanPeer}`).set({
+                    fromEmail: me,
+                    toEmail: cleanPeer,
+                    ...batchPayload
                 }, { merge: true }).catch(() => {});
             }
         }
@@ -451,6 +461,7 @@
 
     window.zynqraDeleteMessageRequest = async function (reqId, peerEmail) {
         const cleanPeer = _norm(peerEmail);
+        const me = _myEmail();
         const dbInst = _getDb();
         if (cleanPeer) {
             _requestedSet.delete(cleanPeer);
@@ -458,8 +469,12 @@
             _writeRequestedLocal();
             _writeAcceptedLocal(_acceptedSet);
         }
-        if (dbInst && reqId) {
-            await dbInst.collection('messageRequests').doc(reqId).delete().catch(() => {});
+        if (dbInst) {
+            if (reqId) await dbInst.collection('messageRequests').doc(reqId).delete().catch(() => {});
+            if (me && cleanPeer) {
+                await dbInst.collection('messageRequests').doc(`${cleanPeer}_${me}`).delete().catch(() => {});
+                await dbInst.collection('messageRequests').doc(`${me}_${cleanPeer}`).delete().catch(() => {});
+            }
         }
         _toast('Message request deleted.');
         _renderDirectoryCards();
@@ -477,12 +492,19 @@
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
         }
-        if (dbInst && reqId) {
-            await dbInst.collection('messageRequests').doc(reqId).set({
+        if (dbInst) {
+            const blockPayload = {
                 status: 'blocked',
                 blockedBy: me,
                 blockedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true }).catch(() => {});
+            };
+            if (reqId) await dbInst.collection('messageRequests').doc(reqId).set(blockPayload, { merge: true }).catch(() => {});
+            if (me && cleanPeer) {
+                await dbInst.collection('users').doc(me).collection('blockedUsers').doc(cleanPeer).set({
+                    email: cleanPeer,
+                    blockedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true }).catch(() => {});
+            }
         }
         _toast('User blocked from messaging.', 'error');
         _renderDirectoryCards();
@@ -491,6 +513,89 @@
     function _writeRequestedLocal() {
         _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
     }
+
+    // Firestore persistence helpers for Likes, Comments & Messages (account-wide & non-destructive)
+    window.zynqraPersistLike = async function (collectionName, docId, liked) {
+        const dbInst = _getDb();
+        const me = _myEmail();
+        if (!dbInst || !me || !docId) return;
+        const col = collectionName === 'posts' ? 'posts' : 'videos';
+        const likeRef = dbInst.collection(col).doc(String(docId)).collection('likes').doc(me);
+        const docRef = dbInst.collection(col).doc(String(docId));
+        try {
+            if (liked) {
+                await likeRef.set({
+                    email: me,
+                    likedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
+                await docRef.set({
+                    likesCount: firebase.firestore.FieldValue.increment(1)
+                }, { merge: true });
+            } else {
+                await likeRef.delete();
+                await docRef.set({
+                    likesCount: firebase.firestore.FieldValue.increment(-1)
+                }, { merge: true });
+            }
+        } catch (e) {}
+    };
+
+    window.zynqraPersistComment = async function (collectionName, docId, text) {
+        const dbInst = _getDb();
+        const me = _myEmail();
+        const cleanText = String(text || '').trim();
+        if (!dbInst || !me || !docId || !cleanText) return null;
+        const col = collectionName === 'posts' ? 'posts' : 'videos';
+        const docRef = dbInst.collection(col).doc(String(docId));
+        try {
+            const payload = {
+                authorEmail: me,
+                authorName: window.currentUser?.name || me.split('@')[0],
+                authorAvatar: _safeImg(window.currentUser?.avatar, me),
+                text: cleanText,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            };
+            const ref = await docRef.collection('comments').add(payload);
+            await docRef.set({
+                commentsCount: firebase.firestore.FieldValue.increment(1)
+            }, { merge: true });
+            return ref.id;
+        } catch (e) {
+            return null;
+        }
+    };
+
+    window.zynqraPersistMessage = async function (peerEmail, text) {
+        const dbInst = _getDb();
+        const me = _myEmail();
+        const peer = _norm(peerEmail);
+        const cleanText = String(text || '').trim();
+        if (!dbInst || !me || !peer || !cleanText) return null;
+        if (_blockedSet.has(peer)) {
+            _toast('Cannot message a blocked user.', 'error');
+            return null;
+        }
+        const chatId = [me, peer].sort().join('__');
+        try {
+            const msgData = {
+                chatId,
+                senderEmail: me,
+                receiverEmail: peer,
+                text: cleanText,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            };
+            const ref = await dbInst.collection('chats').doc(chatId).collection('messages').add(msgData);
+            await dbInst.collection('chats').doc(chatId).set({
+                participants: [me, peer],
+                lastMessage: cleanText,
+                lastSender: me,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true });
+            return ref.id;
+        } catch (e) {
+            return null;
+        }
+    };
 
     function _bindRequestListeners() {
         const dbInst = _getDb();
@@ -583,14 +688,22 @@
         if (!dbInst || !me) return;
 
         try {
-            const [followersOfMeSnap, outReqSnap, inReqSnap] = await Promise.all([
+            const [followersOfMeSnap, followingOfMeSnap, outReqSnap, inReqSnap, blockedSnap] = await Promise.all([
                 dbInst.collection('users').doc(me).collection('followers').get().catch(() => null),
+                dbInst.collection('users').doc(me).collection('following').get().catch(() => null),
                 dbInst.collection('messageRequests').where('fromEmail', '==', me).get().catch(() => null),
-                dbInst.collection('messageRequests').where('toEmail', '==', me).get().catch(() => null)
+                dbInst.collection('messageRequests').where('toEmail', '==', me).get().catch(() => null),
+                dbInst.collection('users').doc(me).collection('blockedUsers').get().catch(() => null)
             ]);
             if (followersOfMeSnap) {
                 followersOfMeSnap.forEach(d => _followerOfMeSet.add(_norm(d.id)));
-                _emitFollowerSync(me, followersOfMeSnap.size || 0);
+                _emitFollowerSync(me, followersOfMeSnap.size || 0, followingOfMeSnap?.size);
+            }
+            if (followingOfMeSnap) {
+                followingOfMeSnap.forEach(d => _followingSet.add(_norm(d.id)));
+            }
+            if (blockedSnap) {
+                blockedSnap.forEach(d => _blockedSet.add(_norm(d.id)));
             }
             if (outReqSnap) {
                 outReqSnap.forEach(d => {
@@ -877,31 +990,45 @@
                 return;
             }
             const followerRef = dbInst.collection('users').doc(cleanTarget).collection('followers').doc(me);
+            const followingRef = dbInst.collection('users').doc(me).collection('following').doc(cleanTarget);
             const targetRef = dbInst.collection('users').doc(cleanTarget);
             const meRef = dbInst.collection('users').doc(me);
 
             if (wasFollowing) {
-                await followerRef.delete().catch(() => {});
+                await Promise.all([
+                    followerRef.delete().catch(() => {}),
+                    followingRef.delete().catch(() => {})
+                ]);
                 await targetRef.set({
+                    email: cleanTarget,
                     followersCount: firebase.firestore.FieldValue.increment(-1),
                     subs: firebase.firestore.FieldValue.increment(-1)
                 }, { merge: true }).catch(() => {});
                 await meRef.set({
+                    email: me,
                     followingCount: firebase.firestore.FieldValue.increment(-1)
                 }, { merge: true }).catch(() => {});
                 _toast('Unfollowed channel.');
             } else {
-                await followerRef.set({
-                    email: me,
-                    name: window.currentUser?.name || me.split('@')[0],
-                    avatar: _safeImg(window.currentUser?.avatar, me),
-                    followedAt: firebase.firestore.FieldValue.serverTimestamp()
-                }).catch(() => {});
+                await Promise.all([
+                    followerRef.set({
+                        email: me,
+                        name: window.currentUser?.name || me.split('@')[0],
+                        avatar: _safeImg(window.currentUser?.avatar, me),
+                        followedAt: firebase.firestore.FieldValue.serverTimestamp()
+                    }, { merge: true }).catch(() => {}),
+                    followingRef.set({
+                        email: cleanTarget,
+                        followedAt: firebase.firestore.FieldValue.serverTimestamp()
+                    }, { merge: true }).catch(() => {})
+                ]);
                 await targetRef.set({
+                    email: cleanTarget,
                     followersCount: firebase.firestore.FieldValue.increment(1),
                     subs: firebase.firestore.FieldValue.increment(1)
                 }, { merge: true }).catch(() => {});
                 await meRef.set({
+                    email: me,
                     followingCount: firebase.firestore.FieldValue.increment(1)
                 }, { merge: true }).catch(() => {});
                 _toast('Following channel!');
@@ -971,13 +1098,18 @@
                 return;
             }
 
-            await reqRef.set({
+            const reqPayload = {
                 fromEmail: me,
                 toEmail: cleanTarget,
                 fromName: window.currentUser?.name || me.split('@')[0],
+                fromAvatar: _safeImg(window.currentUser?.avatar, me),
                 status: 'pending',
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true }).catch(() => {});
+            };
+            await Promise.all([
+                reqRef.set(reqPayload, { merge: true }).catch(() => {}),
+                dbInst.collection('users').doc(cleanTarget).collection('messageRequests').doc(docId).set(reqPayload, { merge: true }).catch(() => {})
+            ]);
             _toast('Message request sent! Accept in Messenger settings to unlock chat.');
         } catch (e) {
             _toast('Message request sent!');
