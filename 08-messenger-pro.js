@@ -54,6 +54,7 @@ function ensureProMessengerFullscreenStyles() {
 }
 
 const PRO_BLOCKED_KEY = 'zynqra_pro_blocked_users_v1';
+const PRO_PREFS_KEY = 'zynqra_pro_messenger_prefs_v1';
 let _proMediaRecorder = null;
 let _proAudioChunks = [];
 let _proIsRecording = false;
@@ -64,9 +65,14 @@ function _proNormEmail(email) {
 
 function _proGetBlockedSet(myEmail) {
     try {
+        const me = _proNormEmail(myEmail);
         const raw = JSON.parse(localStorage.getItem(PRO_BLOCKED_KEY) || '{}');
-        const list = Array.isArray(raw?.[_proNormEmail(myEmail)]) ? raw[_proNormEmail(myEmail)] : [];
-        return new Set(list.map(_proNormEmail).filter(Boolean));
+        const list = Array.isArray(raw?.[me]) ? raw[me] : [];
+        const setObj = new Set(list.map(_proNormEmail).filter(Boolean));
+        const bridgeRaw = JSON.parse(localStorage.getItem('zynqra_blocked_requests_v1') || '{}');
+        const bridgeList = Array.isArray(bridgeRaw?.[me]) ? bridgeRaw[me] : [];
+        bridgeList.forEach(e => { if (_proNormEmail(e)) setObj.add(_proNormEmail(e)); });
+        return setObj;
     } catch (e) {
         return new Set();
     }
@@ -79,7 +85,44 @@ function _proSaveBlockedSet(myEmail, setObj) {
         const raw = JSON.parse(localStorage.getItem(PRO_BLOCKED_KEY) || '{}');
         raw[me] = Array.from(setObj);
         localStorage.setItem(PRO_BLOCKED_KEY, JSON.stringify(raw));
+        const bridgeRaw = JSON.parse(localStorage.getItem('zynqra_blocked_requests_v1') || '{}');
+        bridgeRaw[me] = Array.from(setObj);
+        localStorage.setItem('zynqra_blocked_requests_v1', JSON.stringify(bridgeRaw));
     } catch (e) {}
+}
+
+function _proGetPrefs(myEmail) {
+    try {
+        const me = _proNormEmail(myEmail);
+        const raw = JSON.parse(localStorage.getItem(PRO_PREFS_KEY) || '{}');
+        return {
+            activeStatus: raw?.[me]?.activeStatus !== false,
+            safetyFilter: raw?.[me]?.safetyFilter !== false,
+            blockUnknownRequests: raw?.[me]?.blockUnknownRequests === true
+        };
+    } catch (e) {
+        return { activeStatus: true, safetyFilter: true, blockUnknownRequests: false };
+    }
+}
+
+function _proSavePrefs(myEmail, prefs) {
+    try {
+        const me = _proNormEmail(myEmail);
+        if (!me) return;
+        const raw = JSON.parse(localStorage.getItem(PRO_PREFS_KEY) || '{}');
+        raw[me] = prefs;
+        localStorage.setItem(PRO_PREFS_KEY, JSON.stringify(raw));
+    } catch (e) {}
+}
+
+function _proReadLocalInboxRequests(myEmail) {
+    try {
+        const me = _proNormEmail(myEmail);
+        const raw = JSON.parse(localStorage.getItem('zynqra_pending_requests_inbox_v1') || '{}');
+        return Array.isArray(raw?.[me]) ? raw[me] : [];
+    } catch (e) {
+        return [];
+    }
 }
 
 // =========================================================================
@@ -90,26 +133,52 @@ function syncFirestoreMessageRequests(myEmail) {
     db.collection("message_requests")
         .where("receiverEmail", "==", _proNormEmail(myEmail))
         .onSnapshot(() => updateMessengerRequestBadges(), () => {});
+    db.collection("messageRequests")
+        .where("toEmail", "==", _proNormEmail(myEmail))
+        .onSnapshot(() => updateMessengerRequestBadges(), () => {});
 }
 
 function updateMessengerRequestBadges() {
     const activeAuthUser = firebase.auth().currentUser || currentUser;
     if (!activeAuthUser) return;
+    const me = _proNormEmail(activeAuthUser.email);
+    const uniqueSenders = new Set();
+
+    _proReadLocalInboxRequests(me).forEach(r => {
+        if (r?.status === 'pending' && _proNormEmail(r.fromEmail || r.senderEmail)) {
+            uniqueSenders.add(_proNormEmail(r.fromEmail || r.senderEmail));
+        }
+    });
+
+    const applyBadge = () => {
+        const badge = document.getElementById('proMsgReqBadge');
+        if (badge) {
+            badge.innerText = String(uniqueSenders.size);
+            badge.classList.toggle('hidden', uniqueSenders.size === 0);
+        }
+    };
+
     db.collection("message_requests")
-        .where("receiverEmail", "==", _proNormEmail(activeAuthUser.email))
+        .where("receiverEmail", "==", me)
         .where("status", "==", "pending")
         .onSnapshot((snap) => {
-            const uniqueSenders = new Set();
             snap.forEach(d => {
                 const s = _proNormEmail(d.data()?.senderEmail);
                 if (s) uniqueSenders.add(s);
             });
-            const badge = document.getElementById('proMsgReqBadge');
-            if (badge) {
-                badge.innerText = String(uniqueSenders.size);
-                badge.classList.toggle('hidden', uniqueSenders.size === 0);
-            }
-        }, () => {});
+            applyBadge();
+        }, applyBadge);
+
+    db.collection("messageRequests")
+        .where("toEmail", "==", me)
+        .where("status", "==", "pending")
+        .onSnapshot((snap) => {
+            snap.forEach(d => {
+                const s = _proNormEmail(d.data()?.fromEmail);
+                if (s) uniqueSenders.add(s);
+            });
+            applyBadge();
+        }, applyBadge);
 }
 
 // =========================================================================
@@ -213,7 +282,7 @@ function buildProMessengerUI() {
 
             <!-- Emoji Picker Bar -->
             <div id="proEmojiPickerBar" class="hidden px-3 py-2 bg-[#0f172a] border-t border-white/10 flex items-center gap-2 overflow-x-auto shrink-0">
-                ${['😀','😂','😍','🥰','😎','🔥','👍','👏','🎉','❤️','🙏','😢','😮','🤔','💯','🤝'].map(em => `
+                ${['👍','❤️','😂','😮','😢','🙏','😀','😍','🥰','😎','🔥','👏','🎉','🤔','💯','🤝'].map(em => `
                     <button type="button" class="pro-emoji-item text-lg hover:scale-125 transition cursor-pointer" data-emoji="${em}">${em}</button>
                 `).join('')}
             </div>
@@ -549,7 +618,10 @@ async function proBlockUser(targetEmail) {
     setObj.add(peer);
     _proSaveBlockedSet(me, setObj);
     const roomId = [me, peer].sort().join('_');
-    await db.collection("message_requests").doc(roomId).set({ status: 'blocked', blockedBy: me }, { merge: true }).catch(() => {});
+    await Promise.all([
+        db.collection("message_requests").doc(roomId).set({ status: 'blocked', blockedBy: me }, { merge: true }).catch(() => {}),
+        db.collection("messageRequests").doc(`${peer}_${me}`).set({ status: 'blocked', blockedBy: me }, { merge: true }).catch(() => {})
+    ]);
     if (typeof window.zynqraBlockMessageRequest === 'function') {
         window.zynqraBlockMessageRequest(roomId, peer);
     }
@@ -565,7 +637,10 @@ async function proUnblockUser(targetEmail) {
     setObj.delete(peer);
     _proSaveBlockedSet(me, setObj);
     const roomId = [me, peer].sort().join('_');
-    await db.collection("message_requests").doc(roomId).set({ status: 'accepted' }, { merge: true }).catch(() => {});
+    await Promise.all([
+        db.collection("message_requests").doc(roomId).set({ status: 'accepted' }, { merge: true }).catch(() => {}),
+        db.collection("messageRequests").doc(`${peer}_${me}`).set({ status: 'accepted' }, { merge: true }).catch(() => {})
+    ]);
     showToast('User unblocked.');
     openProMessagingSettings();
 }
@@ -646,6 +721,7 @@ async function openProMessagingSettings() {
     const activeAuth = firebase.auth().currentUser || currentUser;
     if (!activeAuth) { if (typeof openEasyAuthModal === 'function') openEasyAuthModal('login'); return; }
     const myEmail = _proNormEmail(activeAuth.email);
+    const prefs = _proGetPrefs(myEmail);
 
     let modal = document.getElementById('zynqraMessagingSettingsModal');
     if (!modal) {
@@ -671,6 +747,20 @@ async function openProMessagingSettings() {
                 </div>
                 <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
             </div>
+
+            <!-- Action Buttons Row: Block Request, Active Status, Safety -->
+            <div class="grid grid-cols-3 gap-2">
+                <button type="button" id="settToggleBlockReqBtn" class="px-3 py-2.5 rounded-xl border text-xs font-extrabold cursor-pointer transition ${prefs.blockUnknownRequests ? 'bg-red-500/20 border-red-400/50 text-red-200' : 'bg-dark-900 border-white/15 text-white'}">
+                    Block Request: ${prefs.blockUnknownRequests ? 'ON' : 'OFF'}
+                </button>
+                <button type="button" id="settToggleActiveStatusBtn" class="px-3 py-2.5 rounded-xl border text-xs font-extrabold cursor-pointer transition ${prefs.activeStatus ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-dark-900 border-white/15 text-gray-300'}">
+                    Active Status: ${prefs.activeStatus ? 'ON' : 'OFF'}
+                </button>
+                <button type="button" id="settToggleSafetyBtn" class="px-3 py-2.5 rounded-xl border text-xs font-extrabold cursor-pointer transition ${prefs.safetyFilter ? 'bg-brand-cyan/20 border-brand-cyan/50 text-brand-cyan' : 'bg-dark-900 border-white/15 text-gray-300'}">
+                    Safety: ${prefs.safetyFilter ? 'ON' : 'OFF'}
+                </button>
+            </div>
+
             <div class="space-y-2">
                 <h3 class="text-xs font-extrabold uppercase text-brand-cyan">Pending Message Requests</h3>
                 <div id="settPendingRequestsContainer" class="space-y-2"><p class="text-xs text-gray-400 py-4 text-center">Loading requests...</p></div>
@@ -685,16 +775,68 @@ async function openProMessagingSettings() {
     modal.querySelector('#closeProMsgSettingsBtn').onclick = () => modal.classList.add('hidden');
     modal.querySelector('#settCreateGroupRow').onclick = () => { modal.classList.add('hidden'); openCreateGroupModal(); };
 
+    modal.querySelector('#settToggleBlockReqBtn').onclick = () => {
+        const next = { ..._proGetPrefs(myEmail), blockUnknownRequests: !prefs.blockUnknownRequests };
+        _proSavePrefs(myEmail, next);
+        showToast(next.blockUnknownRequests ? 'Unknown message requests blocked.' : 'Message requests allowed.');
+        openProMessagingSettings();
+    };
+    modal.querySelector('#settToggleActiveStatusBtn').onclick = () => {
+        const next = { ..._proGetPrefs(myEmail), activeStatus: !prefs.activeStatus };
+        _proSavePrefs(myEmail, next);
+        showToast(next.activeStatus ? 'Active status enabled.' : 'Active status hidden.');
+        openProMessagingSettings();
+    };
+    modal.querySelector('#settToggleSafetyBtn').onclick = () => {
+        const next = { ..._proGetPrefs(myEmail), safetyFilter: !prefs.safetyFilter };
+        _proSavePrefs(myEmail, next);
+        showToast(next.safetyFilter ? 'Message safety filter enabled.' : 'Message safety filter off.');
+        openProMessagingSettings();
+    };
+
     const reqContainer = document.getElementById('settPendingRequestsContainer');
-    const reqSnap = await db.collection("message_requests").where("receiverEmail", "==", myEmail).get().catch(() => null);
+    const [reqSnap1, reqSnap2] = await Promise.all([
+        db.collection("message_requests").where("receiverEmail", "==", myEmail).get().catch(() => null),
+        db.collection("messageRequests").where("toEmail", "==", myEmail).get().catch(() => null)
+    ]);
+
     const dedupMap = new Map();
-    if (reqSnap) {
-        reqSnap.forEach(d => {
+    _proReadLocalInboxRequests(myEmail).forEach(r => {
+        const sender = _proNormEmail(r?.fromEmail || r?.senderEmail);
+        if (sender && r?.status === 'pending') {
+            dedupMap.set(sender, {
+                id: r.id || `${sender}_${myEmail}`,
+                senderEmail: sender,
+                senderName: r.fromName || r.senderName || sender.split('@')[0],
+                senderAvatar: r.fromAvatar || r.senderAvatar || '',
+                lastText: r.lastText || 'Sent a request',
+                status: 'pending'
+            });
+        }
+    });
+    if (reqSnap1) {
+        reqSnap1.forEach(d => {
             const data = d.data() || {};
             if (data.status !== 'pending') return;
             const sender = _proNormEmail(data.senderEmail);
             if (!sender) return;
             dedupMap.set(sender, { id: d.id, ...data, senderEmail: sender });
+        });
+    }
+    if (reqSnap2) {
+        reqSnap2.forEach(d => {
+            const data = d.data() || {};
+            if (data.status !== 'pending') return;
+            const sender = _proNormEmail(data.fromEmail);
+            if (!sender) return;
+            dedupMap.set(sender, {
+                id: d.id,
+                senderEmail: sender,
+                senderName: data.fromName || sender.split('@')[0],
+                senderAvatar: data.fromAvatar || '',
+                lastText: data.lastText || 'Sent a message request',
+                status: 'pending'
+            });
         });
     }
     const pendingList = Array.from(dedupMap.values());
@@ -723,7 +865,12 @@ async function openProMessagingSettings() {
             btn.onclick = async () => {
                 const reqId = btn.getAttribute('data-req-id');
                 const peer = _proNormEmail(btn.getAttribute('data-req-email'));
-                await db.collection("message_requests").doc(reqId).set({ status: 'accepted' }, { merge: true }).catch(() => {});
+                const roomId = [myEmail, peer].sort().join('_');
+                await Promise.all([
+                    db.collection("message_requests").doc(reqId).set({ status: 'accepted' }, { merge: true }).catch(() => {}),
+                    db.collection("message_requests").doc(roomId).set({ status: 'accepted' }, { merge: true }).catch(() => {}),
+                    db.collection("messageRequests").doc(`${peer}_${myEmail}`).set({ status: 'accepted' }, { merge: true }).catch(() => {})
+                ]);
                 if (typeof window.zynqraAcceptMessageRequest === 'function') window.zynqraAcceptMessageRequest(reqId, peer);
                 openProMessagingSettings();
             };
@@ -732,7 +879,12 @@ async function openProMessagingSettings() {
             btn.onclick = async () => {
                 const reqId = btn.getAttribute('data-req-id');
                 const peer = _proNormEmail(btn.getAttribute('data-req-email'));
-                await db.collection("message_requests").doc(reqId).delete().catch(() => {});
+                const roomId = [myEmail, peer].sort().join('_');
+                await Promise.all([
+                    db.collection("message_requests").doc(reqId).delete().catch(() => {}),
+                    db.collection("message_requests").doc(roomId).delete().catch(() => {}),
+                    db.collection("messageRequests").doc(`${peer}_${myEmail}`).delete().catch(() => {})
+                ]);
                 if (typeof window.zynqraDeleteMessageRequest === 'function') window.zynqraDeleteMessageRequest(reqId, peer);
                 openProMessagingSettings();
             };
@@ -993,8 +1145,8 @@ window.openChatWithUser = async function (peerEmail) {
 
             bubble.innerHTML = `
                 <div class="${isMine ? 'bg-brand-cyan text-dark-950 font-semibold' : 'bg-[#1e293b] text-white'} px-3.5 py-2 rounded-2xl text-xs break-words shadow">${mediaHtml}${m.text ? `<span>${formatTextWithLinks(m.text)}</span>` : ''}</div>
-                <div class="flex items-center gap-1.5 mt-0.5 px-1">
-                    ${['❤️','👍','😂'].map(em => `<button type="button" class="text-[10px] opacity-60 hover:opacity-100 cursor-pointer" data-rx-doc="${escapeAttr(doc.id)}" data-rx="${em}">${em}</button>`).join('')}
+                <div class="flex items-center gap-1 mt-0.5 px-1">
+                    ${['👍','❤️','😂','😮','😢','🙏'].map(em => `<button type="button" class="text-[10px] opacity-60 hover:opacity-100 cursor-pointer" data-rx-doc="${escapeAttr(doc.id)}" data-rx="${em}">${em}</button>`).join('')}
                     ${rxHtml}
                     ${statusTip}
                 </div>
