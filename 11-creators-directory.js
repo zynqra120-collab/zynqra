@@ -21,6 +21,7 @@
     let _outReqUnsub = null;
     let _inReqUnsub = null;
     let _followersUnsub = null;
+    let _myFollowingUnsub = null;
     let _busyFollow = new Set();
     let _busyReq = new Set();
     let _activeExtEmail = '';
@@ -136,6 +137,22 @@
                 el.textContent = isProfileCap ? `${_fmtNum(safeFollowing)} Following` : `${_fmtNum(safeFollowing)} following`;
             });
         }
+
+        const me = _myEmail();
+        if (me && cleanEmail === me) {
+            const profSec = document.getElementById('page-profile');
+            if (profSec) {
+                profSec.querySelectorAll('*').forEach(node => {
+                    if (node.children.length === 0) {
+                        const t = (node.textContent || '').trim();
+                        if (/^\d[\d,.\s]*\s*Followers$/i.test(t)) node.textContent = `${_fmtNum(safeFollowers)} Followers`;
+                        if (typeof safeFollowing === 'number' && /^\d[\d,.\s]*\s*Following$/i.test(t)) {
+                            node.textContent = `${_fmtNum(safeFollowing)} Following`;
+                        }
+                    }
+                });
+            }
+        }
     }
 
     function _emitFollowerSync(email, followersCount, followingCount) {
@@ -175,6 +192,45 @@
         _writeSessionCache(_creatorsCache);
         _emitFollowerSync(cleanEmail, updatedCount);
         return updatedCount;
+    }
+
+    function _updateCachedFollowingCount(email, delta) {
+        const cleanEmail = _norm(email);
+        if (!cleanEmail) return null;
+        const curFollowers = Number(localStorage.getItem(`zynqra_followers_${cleanEmail}`) || 0);
+        const nextFollowing = Math.max(0, Number(localStorage.getItem(`zynqra_following_${cleanEmail}`) || 0) + delta);
+        _creatorsCache = _creatorsCache.map(u => {
+            if (_norm(u.email) !== cleanEmail) return u;
+            return { ...u, followingCount: nextFollowing };
+        });
+        _writeSessionCache(_creatorsCache);
+        _emitFollowerSync(cleanEmail, curFollowers, nextFollowing);
+        return nextFollowing;
+    }
+
+    async function _recountAndSyncUserStats(email) {
+        const clean = _norm(email);
+        const dbInst = _getDb();
+        if (!clean || !dbInst) return;
+        try {
+            const [fSnap, fgSnap] = await Promise.all([
+                dbInst.collection('users').doc(clean).collection('followers').get().catch(() => null),
+                dbInst.collection('users').doc(clean).collection('following').get().catch(() => null)
+            ]);
+            const fCount = fSnap ? fSnap.size : Number(localStorage.getItem(`zynqra_followers_${clean}`) || 0);
+            const fgCount = fgSnap ? fgSnap.size : Number(localStorage.getItem(`zynqra_following_${clean}`) || 0);
+            await dbInst.collection('users').doc(clean).set({
+                followersCount: fCount,
+                subs: fCount,
+                followingCount: fgCount
+            }, { merge: true }).catch(() => {});
+            _creatorsCache = _creatorsCache.map(u => {
+                if (_norm(u.email) !== clean) return u;
+                return { ...u, followersCount: fCount, followingCount: fgCount };
+            });
+            _writeSessionCache(_creatorsCache);
+            _emitFollowerSync(clean, fCount, fgCount);
+        } catch (e) {}
     }
 
     function _mergeFallbackCreators(baseMap) {
@@ -370,6 +426,7 @@
         if (me && clean === me) {
             _showTargetPage('page-profile');
             if (typeof window.loadUserProfile === 'function') window.loadUserProfile();
+            _recountAndSyncUserStats(me);
             return;
         }
 
@@ -385,12 +442,16 @@
         if (!dbInst) return;
 
         try {
-            const [uDoc, vSnap] = await Promise.all([
+            const [uDoc, vSnap, fSnap, fgSnap] = await Promise.all([
                 dbInst.collection('users').doc(clean).get().catch(() => null),
-                dbInst.collection('videos').where('uploaderEmail', '==', clean).limit(40).get().catch(() => null)
+                dbInst.collection('videos').where('uploaderEmail', '==', clean).limit(40).get().catch(() => null),
+                dbInst.collection('users').doc(clean).collection('followers').get().catch(() => null),
+                dbInst.collection('users').doc(clean).collection('following').get().catch(() => null)
             ]);
             if (uDoc && uDoc.exists) {
                 const d = uDoc.data() || {};
+                const fCount = fSnap ? fSnap.size : Number(d.followersCount ?? d.subs ?? userObj.followersCount ?? 0);
+                const fgCount = fgSnap ? fgSnap.size : Number(d.followingCount ?? userObj.followingCount ?? 0);
                 userObj = {
                     email: clean,
                     name: d.name || userObj.name,
@@ -398,8 +459,8 @@
                     avatar: _safeImg(d.avatar, d.name || userObj.name),
                     banner: _safeBanner(d.banner || userObj.banner),
                     bio: d.bio || userObj.bio || '',
-                    followersCount: Number(d.followersCount ?? d.subs ?? userObj.followersCount ?? 0),
-                    followingCount: Number(d.followingCount ?? userObj.followingCount ?? 0),
+                    followersCount: fCount,
+                    followingCount: fgCount,
                     totalViews: Number(d.totalViews || userObj.totalViews || 0),
                     verified: Boolean(d.verified)
                 };
@@ -428,15 +489,18 @@
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
         }
-        if (dbInst && reqId) {
-            await dbInst.collection('messageRequests').doc(reqId).set({
-                status: 'accepted',
-                acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true }).catch(() => {});
+        if (dbInst) {
+            const targetId = reqId || (cleanPeer && me ? `${cleanPeer}_${me}` : '');
+            if (targetId) {
+                await dbInst.collection('messageRequests').doc(targetId).set({
+                    status: 'accepted',
+                    acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true }).catch(() => {});
+            }
             if (me && cleanPeer) {
-                await dbInst.collection('messageRequests').doc(`${cleanPeer}_${me}`).set({
-                    fromEmail: cleanPeer,
-                    toEmail: me,
+                await dbInst.collection('messageRequests').doc(`${me}_${cleanPeer}`).set({
+                    fromEmail: me,
+                    toEmail: cleanPeer,
                     status: 'accepted',
                     acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
                 }, { merge: true }).catch(() => {});
@@ -451,6 +515,7 @@
 
     window.zynqraDeleteMessageRequest = async function (reqId, peerEmail) {
         const cleanPeer = _norm(peerEmail);
+        const me = _myEmail();
         const dbInst = _getDb();
         if (cleanPeer) {
             _requestedSet.delete(cleanPeer);
@@ -458,11 +523,15 @@
             _writeRequestedLocal();
             _writeAcceptedLocal(_acceptedSet);
         }
-        if (dbInst && reqId) {
-            await dbInst.collection('messageRequests').doc(reqId).delete().catch(() => {});
+        if (dbInst) {
+            const ids = [reqId, me && cleanPeer ? `${cleanPeer}_${me}` : '', me && cleanPeer ? `${me}_${cleanPeer}` : ''].filter(Boolean);
+            await Promise.all(ids.map(id => dbInst.collection('messageRequests').doc(id).delete().catch(() => {})));
         }
         _toast('Message request deleted.');
         _renderDirectoryCards();
+        if (_activeExtEmail === cleanPeer) {
+            _renderChannelStyleExternalProfile(cleanPeer, _getCreatorRecord(cleanPeer), []);
+        }
     };
 
     window.zynqraBlockMessageRequest = async function (reqId, peerEmail) {
@@ -477,93 +546,26 @@
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
         }
-        if (dbInst && reqId) {
-            await dbInst.collection('messageRequests').doc(reqId).set({
-                status: 'blocked',
-                blockedBy: me,
-                blockedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true }).catch(() => {});
+        if (dbInst) {
+            const targetId = reqId || (cleanPeer && me ? `${cleanPeer}_${me}` : '');
+            if (targetId) {
+                await dbInst.collection('messageRequests').doc(targetId).set({
+                    status: 'blocked',
+                    blockedBy: me,
+                    blockedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true }).catch(() => {});
+            }
         }
         _toast('User blocked from messaging.', 'error');
         _renderDirectoryCards();
+        if (_activeExtEmail === cleanPeer) {
+            _renderChannelStyleExternalProfile(cleanPeer, _getCreatorRecord(cleanPeer), []);
+        }
     };
 
     function _writeRequestedLocal() {
         _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
     }
-
-    // Persistent Firestore helpers for Like, View, Comment & Message
-    window.zynqraPersistLike = async function (targetId, collectionName = 'videos', liked = true) {
-        const dbInst = _getDb();
-        const me = _myEmail();
-        if (!dbInst || !targetId) return;
-        const delta = liked ? 1 : -1;
-        await dbInst.collection(collectionName).doc(String(targetId)).set({
-            likesCount: firebase.firestore.FieldValue.increment(delta),
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true }).catch(() => {});
-        if (me) {
-            const ref = dbInst.collection('users').doc(me).collection('likes').doc(`${collectionName}_${targetId}`);
-            if (liked) {
-                await ref.set({ targetId: String(targetId), collectionName, likedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
-            } else {
-                await ref.delete().catch(() => {});
-            }
-        }
-    };
-
-    window.zynqraPersistView = async function (targetId, collectionName = 'videos', ownerEmail = '') {
-        const dbInst = _getDb();
-        if (!dbInst || !targetId) return;
-        await dbInst.collection(collectionName).doc(String(targetId)).set({
-            views: firebase.firestore.FieldValue.increment(1),
-            lastViewedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true }).catch(() => {});
-        const cleanOwner = _norm(ownerEmail);
-        if (cleanOwner) {
-            await dbInst.collection('users').doc(cleanOwner).set({
-                totalViews: firebase.firestore.FieldValue.increment(1)
-            }, { merge: true }).catch(() => {});
-        }
-    };
-
-    window.zynqraPersistComment = async function (targetId, collectionName = 'videos', text = '') {
-        const dbInst = _getDb();
-        const me = _myEmail();
-        const cleanText = String(text || '').trim();
-        if (!dbInst || !targetId || !cleanText) return;
-        await dbInst.collection(collectionName).doc(String(targetId)).collection('comments').add({
-            authorEmail: me,
-            authorName: window.currentUser?.name || me.split('@')[0] || 'Creator',
-            authorAvatar: _safeImg(window.currentUser?.avatar, me),
-            text: cleanText,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(() => {});
-        await dbInst.collection(collectionName).doc(String(targetId)).set({
-            commentsCount: firebase.firestore.FieldValue.increment(1)
-        }, { merge: true }).catch(() => {});
-    };
-
-    window.zynqraPersistMessage = async function (peerEmail, text = '') {
-        const dbInst = _getDb();
-        const me = _myEmail();
-        const peer = _norm(peerEmail);
-        const cleanText = String(text || '').trim();
-        if (!dbInst || !me || !peer || !cleanText) return;
-        const chatId = [me, peer].sort().join('_');
-        await dbInst.collection('chats').doc(chatId).collection('messages').add({
-            senderEmail: me,
-            receiverEmail: peer,
-            text: cleanText,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(() => {});
-        await dbInst.collection('chats').doc(chatId).set({
-            participants: [me, peer],
-            lastMessage: cleanText,
-            lastSender: me,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true }).catch(() => {});
-    };
 
     function _bindRequestListeners() {
         const dbInst = _getDb();
@@ -571,6 +573,7 @@
         if (_outReqUnsub) { try { _outReqUnsub(); } catch (e) {} _outReqUnsub = null; }
         if (_inReqUnsub) { try { _inReqUnsub(); } catch (e) {} _inReqUnsub = null; }
         if (_followersUnsub) { try { _followersUnsub(); } catch (e) {} _followersUnsub = null; }
+        if (_myFollowingUnsub) { try { _myFollowingUnsub(); } catch (e) {} _myFollowingUnsub = null; }
 
         _acceptedSet = _readAcceptedLocal();
         _followingSet = _readLocalSet(FOLLOWING_STORAGE_KEY);
@@ -583,6 +586,7 @@
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
+            _writeLocalSet(FOLLOWING_STORAGE_KEY, _followingSet);
             _renderDirectoryCards();
             if (_activeExtEmail) {
                 _renderChannelStyleExternalProfile(_activeExtEmail, _getCreatorRecord(_activeExtEmail), []);
@@ -640,7 +644,17 @@
             const nextFollowers = new Set();
             snap.forEach(d => nextFollowers.add(_norm(d.id)));
             _followerOfMeSet = nextFollowers;
-            _emitFollowerSync(me, snap.size || 0);
+            const myFg = Number(localStorage.getItem(`zynqra_following_${me}`) || _followingSet.size || 0);
+            _emitFollowerSync(me, snap.size || 0, myFg);
+            applySnapshot();
+        }, () => {});
+
+        _myFollowingUnsub = dbInst.collection('users').doc(me).collection('following').onSnapshot((snap) => {
+            const nextFollowing = new Set();
+            snap.forEach(d => nextFollowing.add(_norm(d.id)));
+            _followingSet = nextFollowing;
+            const myF = Number(localStorage.getItem(`zynqra_followers_${me}`) || _followerOfMeSet.size || 0);
+            _emitFollowerSync(me, myF, snap.size || 0);
             applySnapshot();
         }, () => {});
     }
@@ -656,24 +670,38 @@
         if (!dbInst || !me) return;
 
         try {
-            const [followersOfMeSnap, outReqSnap, inReqSnap] = await Promise.all([
+            const [followersOfMeSnap, myFollowingSnap, outReqSnap, inReqSnap] = await Promise.all([
                 dbInst.collection('users').doc(me).collection('followers').get().catch(() => null),
+                dbInst.collection('users').doc(me).collection('following').get().catch(() => null),
                 dbInst.collection('messageRequests').where('fromEmail', '==', me).get().catch(() => null),
                 dbInst.collection('messageRequests').where('toEmail', '==', me).get().catch(() => null)
             ]);
+            const fCount = followersOfMeSnap ? followersOfMeSnap.size : 0;
             if (followersOfMeSnap) {
                 followersOfMeSnap.forEach(d => _followerOfMeSet.add(_norm(d.id)));
-                _emitFollowerSync(me, followersOfMeSnap.size || 0);
             }
+            let fgCount = _followingSet.size;
+            if (myFollowingSnap) {
+                const cloudFg = new Set();
+                myFollowingSnap.forEach(d => cloudFg.add(_norm(d.id)));
+                if (cloudFg.size > 0 || myFollowingSnap.empty) {
+                    _followingSet = cloudFg;
+                }
+                fgCount = _followingSet.size;
+            }
+            _emitFollowerSync(me, fCount, fgCount);
+
             if (outReqSnap) {
+                const cloudReq = new Set();
                 outReqSnap.forEach(d => {
                     const r = d.data() || {};
                     const peer = _norm(r.toEmail);
                     if (!peer) return;
                     if (r.status === 'accepted') _acceptedSet.add(peer);
                     else if (r.status === 'blocked') _blockedSet.add(peer);
-                    else if (r.status === 'pending') _requestedSet.add(peer);
+                    else if (r.status === 'pending') cloudReq.add(peer);
                 });
+                _requestedSet = cloudReq;
             }
             if (inReqSnap) {
                 inReqSnap.forEach(d => {
@@ -687,13 +715,6 @@
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
-
-            const checkList = _creatorsCache.slice(0, 60);
-            await Promise.all(checkList.map(async (u) => {
-                if (!u.email || u.email === me) return;
-                const d = await dbInst.collection('users').doc(u.email).collection('followers').doc(me).get().catch(() => null);
-                if (d && d.exists) _followingSet.add(u.email);
-            }));
             _writeLocalSet(FOLLOWING_STORAGE_KEY, _followingSet);
         } catch (e) {}
     }
@@ -938,6 +959,7 @@
 
         _writeLocalSet(FOLLOWING_STORAGE_KEY, _followingSet);
         _updateCachedFollowerCount(cleanTarget, delta);
+        _updateCachedFollowingCount(me, delta);
         _renderDirectoryCards();
         if (_activeExtEmail === cleanTarget) {
             _renderChannelStyleExternalProfile(cleanTarget, _getCreatorRecord(cleanTarget), []);
@@ -950,23 +972,17 @@
                 return;
             }
             const followerRef = dbInst.collection('users').doc(cleanTarget).collection('followers').doc(me);
-            const followingRef = dbInst.collection('users').doc(me).collection('following').doc(cleanTarget);
-            const targetRef = dbInst.collection('users').doc(cleanTarget);
-            const meRef = dbInst.collection('users').doc(me);
+            const myFollowingRef = dbInst.collection('users').doc(me).collection('following').doc(cleanTarget);
+            const targetRec = _getCreatorRecord(cleanTarget);
 
             if (wasFollowing) {
                 await Promise.all([
                     followerRef.delete().catch(() => {}),
-                    followingRef.delete().catch(() => {})
+                    myFollowingRef.delete().catch(() => {})
                 ]);
                 await Promise.all([
-                    targetRef.set({
-                        followersCount: firebase.firestore.FieldValue.increment(-1),
-                        subs: firebase.firestore.FieldValue.increment(-1)
-                    }, { merge: true }).catch(() => {}),
-                    meRef.set({
-                        followingCount: firebase.firestore.FieldValue.increment(-1)
-                    }, { merge: true }).catch(() => {})
+                    _recountAndSyncUserStats(cleanTarget),
+                    _recountAndSyncUserStats(me)
                 ]);
                 _toast('Unfollowed channel.');
             } else {
@@ -976,20 +992,17 @@
                         name: window.currentUser?.name || me.split('@')[0],
                         avatar: _safeImg(window.currentUser?.avatar, me),
                         followedAt: firebase.firestore.FieldValue.serverTimestamp()
-                    }, { merge: true }).catch(() => {}),
-                    followingRef.set({
+                    }).catch(() => {}),
+                    myFollowingRef.set({
                         email: cleanTarget,
+                        name: targetRec.name || cleanTarget.split('@')[0],
+                        avatar: _safeImg(targetRec.avatar, cleanTarget),
                         followedAt: firebase.firestore.FieldValue.serverTimestamp()
-                    }, { merge: true }).catch(() => {})
+                    }).catch(() => {})
                 ]);
                 await Promise.all([
-                    targetRef.set({
-                        followersCount: firebase.firestore.FieldValue.increment(1),
-                        subs: firebase.firestore.FieldValue.increment(1)
-                    }, { merge: true }).catch(() => {}),
-                    meRef.set({
-                        followingCount: firebase.firestore.FieldValue.increment(1)
-                    }, { merge: true }).catch(() => {})
+                    _recountAndSyncUserStats(cleanTarget),
+                    _recountAndSyncUserStats(me)
                 ]);
                 _toast('Following channel!');
             }
@@ -998,6 +1011,10 @@
         } finally {
             _busyFollow.delete(cleanTarget);
             if (btnEl) btnEl.disabled = false;
+            _renderDirectoryCards();
+            if (_activeExtEmail === cleanTarget) {
+                _renderChannelStyleExternalProfile(cleanTarget, _getCreatorRecord(cleanTarget), []);
+            }
         }
     };
 
@@ -1022,7 +1039,10 @@
 
         _busyReq.add(cleanTarget);
         if (btnEl) btnEl.disabled = true;
-        _requestedSet.add(cleanTarget);
+
+        const alreadyRequested = _requestedSet.has(cleanTarget);
+        if (alreadyRequested) _requestedSet.delete(cleanTarget);
+        else _requestedSet.add(cleanTarget);
         _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
         _renderDirectoryCards();
         if (_activeExtEmail === cleanTarget) {
@@ -1032,13 +1052,22 @@
         try {
             const dbInst = _getDb();
             if (!dbInst) {
-                _toast('Message request sent! Confirm in Messenger settings.');
+                _toast(alreadyRequested ? 'Message request cancelled.' : 'Message request sent!');
                 return;
             }
             const docId = `${me}_${cleanTarget}`;
             const revDocId = `${cleanTarget}_${me}`;
             const reqRef = dbInst.collection('messageRequests').doc(docId);
             const revRef = dbInst.collection('messageRequests').doc(revDocId);
+
+            if (alreadyRequested) {
+                await Promise.all([
+                    reqRef.delete().catch(() => {}),
+                    revRef.delete().catch(() => {})
+                ]);
+                _toast('Message request cancelled.');
+                return;
+            }
 
             const [existing, revExisting] = await Promise.all([
                 reqRef.get().catch(() => null),
@@ -1068,11 +1097,36 @@
             }, { merge: true }).catch(() => {});
             _toast('Message request sent! Accept in Messenger settings to unlock chat.');
         } catch (e) {
-            _toast('Message request sent!');
+            _toast(alreadyRequested ? 'Request cancelled.' : 'Message request sent!');
         } finally {
             _busyReq.delete(cleanTarget);
             if (btnEl) btnEl.disabled = false;
+            _renderDirectoryCards();
+            if (_activeExtEmail === cleanTarget) {
+                _renderChannelStyleExternalProfile(cleanTarget, _getCreatorRecord(cleanTarget), []);
+            }
         }
+    };
+
+    // Keep Likes, Views, Comments & Messages persistent in Firebase
+    window.zynqraRecordEngagement = async function (type, meta = {}) {
+        const dbInst = _getDb();
+        const me = _myEmail();
+        if (!dbInst || !me) return;
+        try {
+            const payload = {
+                type: String(type || 'action'),
+                actorEmail: me,
+                targetEmail: _norm(meta.targetEmail || ''),
+                targetId: String(meta.targetId || ''),
+                text: String(meta.text || '').slice(0, 500),
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            };
+            await dbInst.collection('users').doc(me).collection('engagements').add(payload).catch(() => {});
+            if (payload.targetEmail && payload.targetEmail !== me) {
+                await dbInst.collection('users').doc(payload.targetEmail).collection('activity').add(payload).catch(() => {});
+            }
+        } catch (e) {}
     };
 
     window.zynqraDirOpenMessenger = function (targetEmail, name, avatar) {
@@ -1173,6 +1227,7 @@
             window.closeCreatorsDirectoryPage();
             _showTargetPage('page-profile');
             if (typeof window.loadUserProfile === 'function') window.loadUserProfile();
+            _recountAndSyncUserStats(_myEmail());
             return;
         }
 
