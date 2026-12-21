@@ -8,6 +8,7 @@
     let _followingSet = new Set();
     let _followerOfMeSet = new Set();
     let _requestedSet = new Set();
+    let _acceptedSet = new Set();
     let _activeFilter = 'all';
     let _searchQuery = '';
     let _dirUnsub = null;
@@ -133,22 +134,33 @@
         _followingSet = new Set();
         _followerOfMeSet = new Set();
         _requestedSet = new Set();
+        _acceptedSet = new Set();
         if (!dbInst || !me) return;
 
         try {
-            const [followersOfMeSnap, reqSnap] = await Promise.all([
+            const [followersOfMeSnap, outReqSnap, inReqSnap] = await Promise.all([
                 dbInst.collection('users').doc(me).collection('followers').get().catch(() => null),
-                dbInst.collection('messageRequests').where('fromEmail', '==', me).get().catch(() => null)
+                dbInst.collection('messageRequests').where('fromEmail', '==', me).get().catch(() => null),
+                dbInst.collection('messageRequests').where('toEmail', '==', me).get().catch(() => null)
             ]);
             if (followersOfMeSnap) {
                 followersOfMeSnap.forEach(d => _followerOfMeSet.add(_norm(d.id)));
             }
-            if (reqSnap) {
-                reqSnap.forEach(d => {
+            if (outReqSnap) {
+                outReqSnap.forEach(d => {
                     const r = d.data() || {};
-                    if (r.status === 'pending' || r.status === 'accepted') {
-                        _requestedSet.add(_norm(r.toEmail));
-                    }
+                    const peer = _norm(r.toEmail);
+                    if (!peer) return;
+                    if (r.status === 'accepted') _acceptedSet.add(peer);
+                    else if (r.status === 'pending') _requestedSet.add(peer);
+                });
+            }
+            if (inReqSnap) {
+                inReqSnap.forEach(d => {
+                    const r = d.data() || {};
+                    const peer = _norm(r.fromEmail);
+                    if (!peer) return;
+                    if (r.status === 'accepted') _acceptedSet.add(peer);
                 });
             }
 
@@ -224,12 +236,21 @@
             const isSelf = me && u.email === me;
             const isFollowing = _followingSet.has(u.email);
             const followsMe = _followerOfMeSet.has(u.email);
+            const isAccepted = _acceptedSet.has(u.email);
             const isReq = _requestedSet.has(u.email);
 
             const followLabel = isFollowing ? 'Following' : (followsMe ? 'Follow Back' : 'Follow');
             const followClass = isFollowing
                 ? 'bg-white/15 text-white border border-white/15'
                 : (followsMe ? 'bg-cyan-400 text-black' : 'bg-white text-black');
+
+            const actionBtnHtml = isAccepted
+                ? `<button type="button" data-msg-email="${u.email}" onclick="event.stopPropagation(); window.zynqraDirOpenMessenger('${u.email}', '${_safeText(u.name)}', '${_safeImg(u.avatar, u.name)}')" class="px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition bg-emerald-400 text-black hover:bg-emerald-300">
+                       <i class="fa-solid fa-comment-dots mr-1"></i>Messenger
+                   </button>`
+                : `<button type="button" data-req-email="${u.email}" onclick="event.stopPropagation(); window.zynqraDirSendRequest('${u.email}', this)" class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 hover:bg-cyan-500/25'}">
+                       <i class="fa-solid fa-paper-plane mr-1"></i>${isReq ? 'Requested' : 'Request'}
+                   </button>`;
 
             return `
                 <div class="bg-[#121824] border border-white/10 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-cyan-400/40 transition">
@@ -250,9 +271,7 @@
                             <button type="button" data-follow-email="${u.email}" onclick="event.stopPropagation(); window.zynqraDirToggleFollow('${u.email}', this)" class="flex-1 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${followClass}">
                                 ${followLabel}
                             </button>
-                            <button type="button" data-req-email="${u.email}" onclick="event.stopPropagation(); window.zynqraDirSendRequest('${u.email}', this)" class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 hover:bg-cyan-500/25'}">
-                                <i class="fa-solid fa-paper-plane mr-1"></i>${isReq ? 'Requested' : 'Request'}
-                            </button>
+                            ${actionBtnHtml}
                         </div>
                     ` : `
                         <button type="button" onclick="event.stopPropagation(); window.closeCreatorsDirectoryPage(); if (typeof switchPage === 'function') switchPage('profile');" class="w-full py-2 rounded-xl text-xs font-bold bg-white/10 text-cyan-300 cursor-pointer">
@@ -474,6 +493,18 @@
         }
     };
 
+    window.zynqraDirOpenMessenger = function (targetEmail, name, avatar) {
+        const cleanTarget = _norm(targetEmail);
+        window.closeCreatorsDirectoryPage();
+        if (typeof window.openDirectChatFromProfile === 'function') {
+            window.openDirectChatFromProfile(cleanTarget, name || cleanTarget.split('@')[0], avatar || '');
+            return;
+        }
+        if (typeof switchPage === 'function') {
+            switchPage('messenger');
+        }
+    };
+
     window.closeCreatorsDirectoryPage = function () {
         const page = document.getElementById('zynqraCreatorsOverlay');
         if (page) page.classList.add('hidden');
@@ -495,7 +526,7 @@
         }
     }, true);
 
-    // Global Profile Click Interceptor for Videos, Shorts & Messenger
+    // Global Profile Click Interceptor for Videos, Shorts, Header Avatar & Messenger
     document.addEventListener('click', (e) => {
         const target = e.target.closest('[data-profile-email], [data-author-email], [data-uploader-email]');
         if (!target) return;
@@ -516,14 +547,16 @@
     // Hook into sidebar / header "Creators & Profile Views" triggers
     document.addEventListener('click', (e) => {
         const btn = e.target.closest('a, button, div');
-        if (!btn || btn.closest('#zynqraCreatorsOverlay')) return;
+        if (!btn || btn.closest('#zynqraCreatorsOverlay') || btn.closest('#accountSwitcherDropdown')) return;
         const txt = (btn.textContent || '').trim().toLowerCase();
+        const hasCreatorsIcon = Boolean(btn.querySelector('i.fa-user-group, i.fa-users') && btn.closest('header, nav'));
         const isCreatorsHeaderBtn = Boolean(
             btn.id === 'navCreatorsBtn' ||
             btn.hasAttribute('data-creators-nav') ||
             btn.closest('[data-creators-nav]') ||
             txt === 'creators & profile views' ||
-            txt === 'creators'
+            txt === 'creators' ||
+            hasCreatorsIcon
         );
         if (isCreatorsHeaderBtn) {
             e.preventDefault();
