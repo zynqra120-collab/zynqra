@@ -120,11 +120,21 @@
         const safeFollowing = typeof followingCount === 'number' ? Math.max(0, followingCount) : undefined;
 
         document.querySelectorAll(`[data-followers-email="${cleanEmail}"]`).forEach(el => {
-            el.textContent = `${_fmtNum(safeFollowers)} followers`;
+            const cur = (el.textContent || '').trim();
+            if (/^Followers$/i.test(cur) || /Followers\b/i.test(cur)) {
+                el.textContent = `${_fmtNum(safeFollowers)} Followers`;
+            } else {
+                el.textContent = `${_fmtNum(safeFollowers)} followers`;
+            }
         });
         if (typeof safeFollowing === 'number') {
             document.querySelectorAll(`[data-following-email="${cleanEmail}"]`).forEach(el => {
-                el.textContent = `${_fmtNum(safeFollowing)} following`;
+                const cur = (el.textContent || '').trim();
+                if (/^Following$/i.test(cur) || /Following\b/i.test(cur)) {
+                    el.textContent = `${_fmtNum(safeFollowing)} Following`;
+                } else {
+                    el.textContent = `${_fmtNum(safeFollowing)} following`;
+                }
             });
         }
     }
@@ -252,6 +262,14 @@
     }
 
     function _renderExternalProfileContent(targetEmail, userObj, videos) {
+        // Delegate external profile rendering to 07-profile-channel.js when available
+        if (typeof window.__zynqraChannelExternalProfile === 'function') {
+            const overlay = document.getElementById('zynqraExtProfileOverlay');
+            if (overlay) overlay.classList.add('hidden');
+            window.__zynqraChannelExternalProfile(_norm(targetEmail), userObj, videos);
+            return;
+        }
+
         const overlay = _ensureExternalProfileOverlay();
         const me = _myEmail();
         const clean = _norm(targetEmail);
@@ -352,13 +370,26 @@
         _activeExtEmail = clean;
         window.closeCreatorsDirectoryPage();
 
+        const me = _myEmail();
+        if (me && me === clean) {
+            window.closeExternalProfileOverlay();
+            if (typeof switchPage === 'function') switchPage('profile');
+            if (typeof loadUserProfile === 'function') loadUserProfile();
+            return;
+        }
+
+        const userObj = _getCreatorRecord(clean);
+        const allVids = Array.isArray(window.globalAllVideos) ? window.globalAllVideos : [];
+        const userVids = allVids.filter(v => _norm(v.uploaderEmail || v.userEmail || v.email) === clean);
+
+        // Prefer 07-profile-channel.js External Profile view so videos/posts are never fabricated
+        if (typeof window.__zynqraChannelExternalProfile === 'function') {
+            window.__zynqraChannelExternalProfile(clean, userObj, userVids);
+            return;
+        }
+
         const overlay = _ensureExternalProfileOverlay();
         overlay.classList.remove('hidden');
-
-        let userObj = _getCreatorRecord(clean);
-        const allVids = Array.isArray(window.globalAllVideos) ? window.globalAllVideos : [];
-        let userVids = allVids.filter(v => _norm(v.uploaderEmail || v.userEmail || v.email) === clean);
-
         _renderExternalProfileContent(clean, userObj, userVids);
 
         const dbInst = _getDb();
@@ -369,9 +400,11 @@
                 dbInst.collection('users').doc(clean).get().catch(() => null),
                 dbInst.collection('videos').where('uploaderEmail', '==', clean).limit(40).get().catch(() => null)
             ]);
+            let freshUser = userObj;
+            let freshVids = userVids;
             if (uDoc && uDoc.exists) {
                 const d = uDoc.data() || {};
-                userObj = {
+                freshUser = {
                     email: clean,
                     name: d.name || userObj.name,
                     handle: d.handle || '@' + clean.split('@')[0],
@@ -381,14 +414,14 @@
                     totalViews: Number(d.totalViews || userObj.totalViews || 0),
                     verified: Boolean(d.verified)
                 };
-                _emitFollowerSync(clean, userObj.followersCount, Number(d.followingCount || 0));
+                _emitFollowerSync(clean, freshUser.followersCount, Number(d.followingCount || 0));
             }
             if (vSnap && !vSnap.empty) {
-                userVids = [];
-                vSnap.forEach(doc => userVids.push({ id: doc.id, ...doc.data() }));
+                freshVids = [];
+                vSnap.forEach(doc => freshVids.push({ id: doc.id, ...doc.data() }));
             }
             if (_activeExtEmail === clean) {
-                _renderExternalProfileContent(clean, userObj, userVids);
+                _renderExternalProfileContent(clean, freshUser, freshVids);
             }
         } catch (e) {}
     };
@@ -1031,6 +1064,16 @@
         const detail = e?.detail;
         if (!detail?.email) return;
         _syncFollowerDomEverywhere(detail.email, detail.followersCount, detail.followingCount);
+    });
+
+    window.addEventListener('zynqra:message-request-accepted', (e) => {
+        const peer = _norm(e?.detail?.email || e?.detail?.fromEmail || '');
+        if (!peer) return;
+        _acceptedSet.add(peer);
+        _requestedSet.delete(peer);
+        _writeAcceptedLocal(_acceptedSet);
+        _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
+        _renderDirectoryCards();
     });
 
     window.loadCreatorsDirectory = loadCreatorsDirectory;
