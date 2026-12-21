@@ -72,7 +72,7 @@ function _zynqraOpenCreatorToolModal(mode) {
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3 text-white">
                 <div class="flex items-center justify-between">
                     <h3 id="creatorToolTitle" class="font-extrabold text-base text-cyan-300">Creator Studio</h3>
-                    <button type="button" onclick="document.getElementById('zynqraCreatorToolModal').classList.add('hidden')" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
+                    <button type="button" data-close-modal="zynqraCreatorToolModal" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
                 </div>
                 <div id="creatorToolBody" class="space-y-2 text-xs text-gray-300"></div>
             </div>
@@ -289,12 +289,12 @@ function _zynqraEnsureEditProfileModal() {
     if (document.getElementById('zynqraEditChannelModal')) return;
     const modal = document.createElement('div');
     modal.id = 'zynqraEditChannelModal';
-    modal.className = 'hidden fixed inset-0 z-[10002] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
+    modal.className = 'hidden fixed inset-0 z-[10006] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
     modal.innerHTML = `
         <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3.5 text-white my-auto">
             <div class="flex items-center justify-between">
                 <h3 class="font-extrabold text-base text-cyan-300">Edit Channel Profile</h3>
-                <button type="button" onclick="closeEditChannelModal()" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
+                <button type="button" data-close-modal="zynqraEditChannelModal" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
             </div>
 
             <div class="flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/10">
@@ -326,8 +326,8 @@ function _zynqraEnsureEditProfileModal() {
                 <img id="editChannelBannerPreview" src="" class="w-full aspect-video object-cover rounded-xl mt-2 border border-white/10 hidden">
             </div>
             <div class="flex items-center justify-end gap-2 pt-2">
-                <button type="button" onclick="closeEditChannelModal()" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">Cancel</button>
-                <button type="button" id="saveChannelProfileBtn" onclick="saveEditedChannelProfile()" class="px-5 py-2 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">Save Changes</button>
+                <button type="button" data-close-modal="zynqraEditChannelModal" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">Cancel</button>
+                <button type="button" id="saveChannelProfileBtn" data-profile-action="save-edit" class="px-5 py-2 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">Save Changes</button>
             </div>
         </div>
     `;
@@ -451,12 +451,12 @@ window.openCourseRequestsNotificationsModal = async function () {
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'zynqraCourseNotifModal';
-        modal.className = 'fixed inset-0 z-[10004] bg-black/85 flex items-center justify-center p-4';
+        modal.className = 'fixed inset-0 z-[10006] bg-black/85 flex items-center justify-center p-4';
         modal.innerHTML = `
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3 text-white">
                 <div class="flex items-center justify-between">
                     <h3 class="font-extrabold text-base text-amber-300"><i class="fa-solid fa-bell mr-1.5"></i>Course Join Notifications</h3>
-                    <button type="button" onclick="document.getElementById('zynqraCourseNotifModal').classList.add('hidden')" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
+                    <button type="button" data-close-modal="zynqraCourseNotifModal" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
                 </div>
                 <div id="courseNotifList" class="space-y-2 max-h-80 overflow-y-auto text-xs"></div>
             </div>
@@ -491,7 +491,7 @@ window.openCourseRequestsNotificationsModal = async function () {
                     </div>
                     ${isApproved
                         ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">Approved</span>'
-                        : `<button type="button" onclick="approveCourseBuyer('${escapeAttr(d.id)}', '${escapeAttr(r.courseId || '')}')" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Approve</button>`
+                        : `<button type="button" data-approve-enroll="${escapeAttr(d.id)}" data-approve-course="${escapeAttr(r.courseId || '')}" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Approve</button>`
                     }
                 </div>
             `;
@@ -508,12 +508,12 @@ function _zynqraEnsureCourseModals() {
     if (!document.getElementById('zynqraCourseCustomizeModal')) {
         const el = document.createElement('div');
         el.id = 'zynqraCourseCustomizeModal';
-        el.className = 'hidden fixed inset-0 z-[9998] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
+        el.className = 'hidden fixed inset-0 z-[10006] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
         el.innerHTML = `
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-lg p-5 space-y-3 text-white my-auto">
                 <div class="flex items-center justify-between">
                     <h3 id="courseModalHeading" class="font-bold text-base text-cyan-300">Customize Course</h3>
-                    <button type="button" onclick="closeCourseCustomizeModal()" class="text-gray-400 hover:text-white text-lg cursor-pointer">&times;</button>
+                    <button type="button" data-close-modal="zynqraCourseCustomizeModal" class="text-gray-400 hover:text-white text-lg cursor-pointer">&times;</button>
                 </div>
                 <input type="hidden" id="editCourseId">
                 <div>
@@ -546,20 +546,20 @@ function _zynqraEnsureCourseModals() {
                     <div class="flex gap-2">
                         <input id="newLessonTitle" type="text" placeholder="Lesson title" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs">
                         <input id="newLessonUrl" type="text" placeholder="Video/Resource URL or note" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs">
-                        <button type="button" onclick="addLessonToCourseDraft()" class="px-3 py-1.5 rounded-lg bg-white/15 text-xs font-bold cursor-pointer">+ Add</button>
+                        <button type="button" data-profile-action="add-lesson" class="px-3 py-1.5 rounded-lg bg-white/15 text-xs font-bold cursor-pointer">+ Add</button>
                     </div>
                 </div>
                 <div id="courseEnrollRequestsBox" class="border-t border-white/10 pt-2.5 space-y-1.5"></div>
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
                     <div class="flex gap-2">
-                        <button type="button" onclick="copyCourseInviteLinkFromModal()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer">
+                        <button type="button" data-profile-action="copy-course-link" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer">
                             <i class="fa-solid fa-link mr-1"></i> Copy Link
                         </button>
-                        <button type="button" onclick="shareCourseLinkToMessenger()" class="px-3 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-xs font-bold cursor-pointer">
+                        <button type="button" data-profile-action="share-course-messenger" class="px-3 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-xs font-bold cursor-pointer">
                             <i class="fa-solid fa-paper-plane mr-1"></i> Messenger
                         </button>
                     </div>
-                    <button type="button" onclick="saveCourseCustomization()" class="px-5 py-2 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="save-course" class="px-5 py-2 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
                         Save Course
                     </button>
                 </div>
@@ -587,12 +587,12 @@ function _zynqraEnsureCourseModals() {
     if (!document.getElementById('zynqraCourseViewerModal')) {
         const vModal = document.createElement('div');
         vModal.id = 'zynqraCourseViewerModal';
-        vModal.className = 'hidden fixed inset-0 z-[9998] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
+        vModal.className = 'hidden fixed inset-0 z-[10006] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
         vModal.innerHTML = `
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-lg p-5 space-y-3 text-white my-auto">
                 <div class="flex items-center justify-between">
                     <h3 id="viewerCourseTitle" class="font-bold text-base text-cyan-300">Course</h3>
-                    <button type="button" onclick="document.getElementById('zynqraCourseViewerModal').classList.add('hidden')" class="text-gray-400 hover:text-white text-lg cursor-pointer">&times;</button>
+                    <button type="button" data-close-modal="zynqraCourseViewerModal" class="text-gray-400 hover:text-white text-lg cursor-pointer">&times;</button>
                 </div>
                 <img id="viewerCourseBanner" class="w-full aspect-video object-cover rounded-xl bg-black hidden">
                 <p id="viewerCourseDesc" class="text-xs text-gray-300"></p>
@@ -630,7 +630,7 @@ function renderDraftLessonsUI() {
     box.innerHTML = _draftCourseLessons.map((l, idx) => `
         <div class="flex items-center justify-between bg-white/5 px-2.5 py-1.5 rounded-lg text-xs">
             <span class="truncate">${idx + 1}. ${sanitizeHTML(l.title)}</span>
-            <button type="button" onclick="removeLessonFromDraft(${idx})" class="text-red-400 text-[11px] ml-2 cursor-pointer">Remove</button>
+            <button type="button" data-remove-lesson="${idx}" class="text-red-400 text-[11px] ml-2 cursor-pointer">Remove</button>
         </div>
     `).join('');
 }
@@ -719,7 +719,7 @@ window.openCourseCustomizeModal = async function (courseId) {
                     <div class="flex items-center justify-between bg-white/5 px-2.5 py-1.5 rounded-lg text-[11px]">
                         <span class="truncate">${sanitizeHTML(r.buyerEmail)} • <b>${sanitizeHTML(r.status)}</b></span>
                         ${r.status !== 'approved' ? `
-                            <button type="button" onclick="approveCourseBuyer('${escapeAttr(d.id)}', '${escapeAttr(courseId)}')" class="px-2 py-0.5 rounded bg-emerald-400 text-black font-bold cursor-pointer">Approve</button>
+                            <button type="button" data-approve-enroll="${escapeAttr(d.id)}" data-approve-course="${escapeAttr(courseId)}" class="px-2 py-0.5 rounded bg-emerald-400 text-black font-bold cursor-pointer">Approve</button>
                         ` : '<span class="text-emerald-400">Approved</span>'}
                     </div>
                 `;
@@ -904,7 +904,7 @@ async function renderCoursesTabPanel(panel, cleanEmail, isOwnProfile) {
         const createBar = isOwnProfile ? `
             <div class="flex items-center justify-between mb-3">
                 <p class="text-xs font-bold text-cyan-300"><i class="fa-solid fa-graduation-cap mr-1"></i> Private Courses</p>
-                <button type="button" onclick="openCreatePrivateCourseModal()" class="px-3.5 py-1.5 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
+                <button type="button" data-profile-action="create-course" class="px-3.5 py-1.5 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
                     <i class="fa-solid fa-plus mr-1"></i> Create Course
                 </button>
             </div>
@@ -940,19 +940,19 @@ async function renderCoursesTabPanel(panel, cleanEmail, isOwnProfile) {
                         <p class="text-gray-400 text-xs line-clamp-2">${sanitizeHTML(c.description || '')}</p>
                         ${isOwner ? `
                             <div class="flex flex-wrap gap-2 pt-1">
-                                <button type="button" onclick="openCourseCustomizeModal('${escapeAttr(cid)}')" class="px-3 py-1.5 rounded-lg bg-cyan-400 text-black font-bold text-[11px] cursor-pointer">
+                                <button type="button" data-customize-course="${escapeAttr(cid)}" class="px-3 py-1.5 rounded-lg bg-cyan-400 text-black font-bold text-[11px] cursor-pointer">
                                     <i class="fa-solid fa-sliders mr-1"></i> Customize / Upload
                                 </button>
-                                <button type="button" onclick="navigator.clipboard.writeText('${escapeAttr(inviteLink)}').then(()=>showToast('Invite link copied!','success'))" class="px-3 py-1.5 rounded-lg bg-white/10 text-white font-bold text-[11px] cursor-pointer">
+                                <button type="button" data-copy-invite="${escapeAttr(inviteLink)}" class="px-3 py-1.5 rounded-lg bg-white/10 text-white font-bold text-[11px] cursor-pointer">
                                     Copy Link
                                 </button>
                             </div>
                         ` : isApprovedBuyer ? `
-                            <button type="button" onclick='openCourseViewerModal(${JSON.stringify(c).replace(/'/g, "&#39;")})' class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black font-bold text-[11px] cursor-pointer">
+                            <button type="button" data-open-course-viewer="${escapeAttr(cid)}" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black font-bold text-[11px] cursor-pointer">
                                 Open Course
                             </button>
                         ` : `
-                            <button type="button" onclick="requestJoinPrivateCourse('${escapeAttr(cid)}')" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-amber-300 font-bold text-[11px] cursor-pointer">
+                            <button type="button" data-join-course="${escapeAttr(cid)}" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-amber-300 font-bold text-[11px] cursor-pointer">
                                 <i class="fa-solid fa-lock mr-1"></i> Locked • Request Join via Link
                             </button>
                         `}
@@ -978,15 +978,15 @@ function renderTabbedChannelContent(containerId, targetEmail, isOwnProfile = fal
     const shortVideos = userVideos.filter(v => Boolean(v.isShort));
     const userPosts = postsList.filter(p => _zynqraNormEmail(p.authorEmail) === cleanEmail);
 
-    const activeTabClass = 'px-4 py-1.5 rounded-full bg-cyan-400 text-black text-xs font-extrabold shrink-0 cursor-pointer transition';
-    const idleTabClass = 'px-4 py-1.5 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-xs font-bold shrink-0 cursor-pointer transition';
+    const activeTabClass = 'px-3.5 py-1.5 rounded-full bg-cyan-400 text-black text-[11px] font-extrabold shrink-0 cursor-pointer transition whitespace-nowrap';
+    const idleTabClass = 'px-3.5 py-1.5 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-[11px] font-bold shrink-0 cursor-pointer transition whitespace-nowrap';
 
     container.innerHTML = `
         <div class="yt-channel-tabs-bar flex items-center gap-2 px-4 pt-3 pb-2.5 border-b border-white/10 overflow-x-auto bg-[#0b0f17]">
             <button type="button" class="yt-channel-tab ${activeTabClass}" data-ch-tab="videos">Videos (${longVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="shorts">Shorts (${shortVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="posts">Posts (${userPosts.length})</button>
-            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[11px] text-cyan-300"></i>Courses</button>
+            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[10px] text-cyan-300"></i>Courses</button>
         </div>
         <div id="${escapeAttr(containerId)}_tabPanel" class="p-4"></div>
     `;
@@ -1093,7 +1093,7 @@ function loadUserProfile() {
                 <i class="fa-solid fa-circle-user text-5xl text-gray-500"></i>
                 <h3 class="text-white font-bold text-lg">Sign in to view your Channel</h3>
                 <p class="text-gray-400 text-xs max-w-xs">Upload videos, manage your brand channels, chat in Messenger, and track monetization.</p>
-                <button type="button" onclick="triggerGoogleLogin()" class="px-6 py-2.5 rounded-full bg-white text-dark-950 font-bold text-xs shadow-lg cursor-pointer">
+                <button type="button" data-profile-action="login" class="px-6 py-2.5 rounded-full bg-white text-dark-950 font-bold text-xs shadow-lg cursor-pointer">
                     <i class="fa-brands fa-google text-red-500 mr-1.5"></i> Sign in with Google
                 </button>
             </div>
@@ -1114,13 +1114,13 @@ function loadUserProfile() {
         <div class="w-full pb-24">
             <div class="relative w-full h-36 sm:h-48 bg-dark-800 overflow-hidden">
                 <img src="${escapeAttr(displayBanner)}" class="w-full h-full object-cover">
-                <button type="button" onclick="openEditChannelModal()" class="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 text-white text-xs font-bold border border-white/15 cursor-pointer">
+                <button type="button" data-profile-action="edit-profile" class="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 text-white text-xs font-bold border border-white/15 cursor-pointer">
                     <i class="fa-solid fa-camera mr-1 text-cyan-300"></i> Edit Banner & Info
                 </button>
             </div>
             <div class="px-4 pt-3 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 bg-[#0f0f0f]">
                 <div class="flex items-center space-x-3.5">
-                    <button type="button" onclick="openEditChannelModal()" class="relative -mt-8 sm:-mt-10 shrink-0 cursor-pointer group">
+                    <button type="button" data-profile-action="edit-profile" class="relative -mt-8 sm:-mt-10 shrink-0 cursor-pointer group">
                         <img src="${escapeAttr(displayAvatar)}" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-emerald-400 bg-dark-900 shadow-xl">
                         <span class="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-cyan-400 text-black flex items-center justify-center text-[10px] shadow">
                             <i class="fa-solid fa-camera"></i>
@@ -1142,19 +1142,19 @@ function loadUserProfile() {
                     </div>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                    <button type="button" onclick="openEditChannelModal()" class="px-4 py-2 rounded-full bg-white/15 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="edit-profile" class="px-4 py-2 rounded-full bg-white/15 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">
                         <i class="fa-solid fa-pen mr-1"></i> Edit Profile
                     </button>
-                    <button type="button" onclick="openCreatePrivateCourseModal()" class="px-4 py-2 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="create-course" class="px-4 py-2 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
                         <i class="fa-solid fa-graduation-cap mr-1"></i> Course
                     </button>
-                    <button type="button" onclick="openCourseRequestsNotificationsModal()" class="px-4 py-2 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="notifications" class="px-4 py-2 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-xs cursor-pointer">
                         <i class="fa-solid fa-bell mr-1"></i> Notifications
                     </button>
-                    <button type="button" onclick="_zynqraNavigateSection('analytics')" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="analytics" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
                         Analytics
                     </button>
-                    <button type="button" onclick="_zynqraNavigateSection('monetization')" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="monetization" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
                         Monetization
                     </button>
                 </div>
@@ -1239,7 +1239,7 @@ async function openExternalProfileByEmail(targetEmail) {
             <div class="w-full pb-24">
                 <div class="relative w-full h-36 sm:h-48 bg-dark-800 overflow-hidden">
                     <img src="${escapeAttr(safeUrl(userData.banner, 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop'))}" class="w-full h-full object-cover">
-                    <button type="button" onclick="_zynqraNavigateSection('home')" class="absolute top-3 left-3 bg-black/70 text-white text-xs font-bold px-3 py-1.5 rounded-full cursor-pointer">
+                    <button type="button" data-profile-action="home" class="absolute top-3 left-3 bg-black/70 text-white text-xs font-bold px-3 py-1.5 rounded-full cursor-pointer">
                         <i class="fa-solid fa-arrow-left mr-1"></i> Back
                     </button>
                 </div>
@@ -1410,3 +1410,117 @@ window.openEditVideoModal = function (videoId) {
 };
 
 function updateHeaderFollowerRequestsBadge() {}
+
+// Capture-phase delegated handler so global interceptors cannot block profile actions
+document.addEventListener('click', (e) => {
+    const closeBtn = e.target.closest('[data-close-modal]');
+    if (closeBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        document.getElementById(closeBtn.getAttribute('data-close-modal'))?.classList.add('hidden');
+        return;
+    }
+
+    const remBtn = e.target.closest('[data-remove-lesson]');
+    if (remBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        removeLessonFromDraft(Number(remBtn.getAttribute('data-remove-lesson')));
+        return;
+    }
+
+    const approveBtn = e.target.closest('[data-approve-enroll]');
+    if (approveBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        approveCourseBuyer(approveBtn.getAttribute('data-approve-enroll'), approveBtn.getAttribute('data-approve-course') || '');
+        return;
+    }
+
+    const custBtn = e.target.closest('[data-customize-course]');
+    if (custBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        openCourseCustomizeModal(custBtn.getAttribute('data-customize-course'));
+        return;
+    }
+
+    const copyBtn = e.target.closest('[data-copy-invite]');
+    if (copyBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const link = copyBtn.getAttribute('data-copy-invite') || '';
+        navigator.clipboard?.writeText(link).then(() => {
+            if (typeof showToast === 'function') showToast('Invite link copied!', 'success');
+        });
+        return;
+    }
+
+    const joinBtn = e.target.closest('[data-join-course]');
+    if (joinBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        requestJoinPrivateCourse(joinBtn.getAttribute('data-join-course'));
+        return;
+    }
+
+    const openCourseBtn = e.target.closest('[data-open-course-viewer]');
+    if (openCourseBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const cid = openCourseBtn.getAttribute('data-open-course-viewer');
+        const dbInst = _zynqraGetProfileDb();
+        if (dbInst && cid) {
+            dbInst.collection('courses').doc(cid).get().then(d => {
+                if (d.exists) openCourseViewerModal(d.data());
+            });
+        }
+        return;
+    }
+
+    const actionEl = e.target.closest('[data-profile-action]');
+    if (!actionEl) return;
+
+    const action = actionEl.getAttribute('data-profile-action');
+    e.preventDefault();
+    e.stopPropagation();
+
+    switch (action) {
+        case 'login':
+            triggerGoogleLogin();
+            break;
+        case 'edit-profile':
+            openEditChannelModal();
+            break;
+        case 'save-edit':
+            saveEditedChannelProfile();
+            break;
+        case 'create-course':
+            openCreatePrivateCourseModal();
+            break;
+        case 'add-lesson':
+            addLessonToCourseDraft();
+            break;
+        case 'copy-course-link':
+            copyCourseInviteLinkFromModal();
+            break;
+        case 'share-course-messenger':
+            shareCourseLinkToMessenger();
+            break;
+        case 'save-course':
+            saveCourseCustomization();
+            break;
+        case 'notifications':
+            openCourseRequestsNotificationsModal();
+            break;
+        case 'analytics':
+            _zynqraNavigateSection('analytics');
+            break;
+        case 'monetization':
+            _zynqraNavigateSection('monetization');
+            break;
+        case 'home':
+            _zynqraNavigateSection('home');
+            break;
+    }
+}, true);
