@@ -247,6 +247,22 @@
         };
     }
 
+    function _ensureExternalProfilePage() {
+        let el = document.getElementById('page-external-profile');
+        if (!el) {
+            el = document.createElement('section');
+            el.id = 'page-external-profile';
+            el.className = 'w-full min-h-screen bg-[#0b0f17] text-white';
+            document.body.appendChild(el);
+        }
+        document.querySelectorAll('[id^="page-"]').forEach(p => {
+            if (p !== el) p.classList.add('hidden');
+        });
+        el.classList.remove('hidden');
+        el.style.display = '';
+        return el;
+    }
+
     function _ensureExternalProfileOverlay() {
         let el = document.getElementById('zynqraExtProfileOverlay');
         if (!el) {
@@ -259,15 +275,6 @@
     }
 
     function _renderExternalProfileContent(targetEmail, userObj, videos) {
-        if (typeof _profileChannelOpenExternal === 'function') {
-            _delegatingToProfileChannel = true;
-            try {
-                _profileChannelOpenExternal(targetEmail);
-                return;
-            } finally {
-                _delegatingToProfileChannel = false;
-            }
-        }
         const overlay = _ensureExternalProfileOverlay();
         const me = _myEmail();
         const clean = _norm(targetEmail);
@@ -368,19 +375,31 @@
         _activeExtEmail = clean;
         window.closeCreatorsDirectoryPage();
 
-        const overlay = document.getElementById('zynqraExtProfileOverlay');
-        if (overlay) overlay.classList.add('hidden');
+        const me = _myEmail();
+        if (me && me === clean) {
+            window.closeExternalProfileOverlay();
+            if (typeof switchPage === 'function') switchPage('profile');
+            if (typeof window.loadUserProfile === 'function') window.loadUserProfile();
+            return;
+        }
+
+        const extPage = _ensureExternalProfilePage();
 
         if (typeof _profileChannelOpenExternal === 'function' && !_delegatingToProfileChannel) {
             _delegatingToProfileChannel = true;
             try {
                 await _profileChannelOpenExternal(clean);
-                return;
-            } finally {
+                const failed = /failed to load channel/i.test(extPage.textContent || '');
+                if (!failed && extPage.children.length > 0) {
+                    window.closeExternalProfileOverlay();
+                    return;
+                }
+            } catch (e) {} finally {
                 _delegatingToProfileChannel = false;
             }
         }
 
+        extPage.classList.add('hidden');
         const extOverlay = _ensureExternalProfileOverlay();
         extOverlay.classList.remove('hidden');
 
@@ -439,7 +458,7 @@
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _renderDirectoryCards();
-            if (_activeExtEmail && typeof _profileChannelOpenExternal !== 'function') {
+            if (_activeExtEmail && document.getElementById('zynqraExtProfileOverlay') && !document.getElementById('zynqraExtProfileOverlay').classList.contains('hidden')) {
                 _renderExternalProfileContent(
                     _activeExtEmail,
                     _getCreatorRecord(_activeExtEmail),
