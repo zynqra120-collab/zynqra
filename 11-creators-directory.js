@@ -5,6 +5,7 @@
     const CACHE_KEY = 'zynqra_creators_cache_v1';
     const CACHE_TTL_MS = 2 * 60 * 1000;
     const ACCEPTED_STORAGE_KEY = 'zynqra_accepted_requests_v1';
+    const FOLLOWING_STORAGE_KEY = 'zynqra_following_map_v1';
     let _creatorsCache = [];
     let _followingSet = new Set();
     let _followerOfMeSet = new Set();
@@ -42,7 +43,17 @@
     }
 
     function _toast(msg, type = 'success') {
-        if (typeof showToast === 'function') showToast(msg, type);
+        if (typeof showToast === 'function') {
+            showToast(msg, type);
+            return;
+        }
+        try {
+            const t = document.createElement('div');
+            t.textContent = msg;
+            t.className = `fixed bottom-24 left-1/2 -translate-x-1/2 z-[100000] px-4 py-2 rounded-xl text-xs font-bold shadow-lg ${type === 'error' ? 'bg-rose-500 text-white' : 'bg-cyan-400 text-black'}`;
+            document.body.appendChild(t);
+            setTimeout(() => t.remove(), 2200);
+        } catch (e) {}
     }
 
     function _safeText(v, fallback = '') {
@@ -81,6 +92,27 @@
         } catch (e) {}
     }
 
+    function _readFollowingLocal() {
+        try {
+            const me = _myEmail();
+            const raw = JSON.parse(localStorage.getItem(FOLLOWING_STORAGE_KEY) || '{}');
+            const list = Array.isArray(raw?.[me]) ? raw[me] : [];
+            return new Set(list.map(_norm).filter(Boolean));
+        } catch (e) {
+            return new Set();
+        }
+    }
+
+    function _writeFollowingLocal(setObj) {
+        try {
+            const me = _myEmail();
+            if (!me) return;
+            const raw = JSON.parse(localStorage.getItem(FOLLOWING_STORAGE_KEY) || '{}');
+            raw[me] = Array.from(setObj);
+            localStorage.setItem(FOLLOWING_STORAGE_KEY, JSON.stringify(raw));
+        } catch (e) {}
+    }
+
     function _readSessionCache() {
         try {
             const raw = sessionStorage.getItem(CACHE_KEY);
@@ -107,12 +139,28 @@
         const safeFollowing = typeof followingCount === 'number' ? Math.max(0, followingCount) : undefined;
 
         document.querySelectorAll(`[data-followers-email="${cleanEmail}"]`).forEach(el => {
-            el.textContent = `${_fmtNum(safeFollowers)} followers`;
+            if (el.closest('#zynqraCreatorsList')) {
+                el.textContent = `${_fmtNum(safeFollowers)} followers`;
+            } else {
+                el.textContent = `${_fmtNum(safeFollowers)} Followers`;
+            }
         });
         if (typeof safeFollowing === 'number') {
             document.querySelectorAll(`[data-following-email="${cleanEmail}"]`).forEach(el => {
-                el.textContent = `${_fmtNum(safeFollowing)} following`;
+                el.textContent = `${_fmtNum(safeFollowing)} Following`;
             });
+        }
+
+        const me = _myEmail();
+        if (me && cleanEmail === me) {
+            document.querySelectorAll('#profileFollowersCount, #channelFollowersCount, [data-profile-followers]').forEach(el => {
+                el.textContent = _fmtNum(safeFollowers);
+            });
+            if (typeof safeFollowing === 'number') {
+                document.querySelectorAll('#profileFollowingCount, #channelFollowingCount, [data-profile-following]').forEach(el => {
+                    el.textContent = _fmtNum(safeFollowing);
+                });
+            }
         }
     }
 
@@ -251,6 +299,7 @@
         if (_inReqUnsub) { try { _inReqUnsub(); } catch (e) {} _inReqUnsub = null; }
         if (_followersUnsub) { try { _followersUnsub(); } catch (e) {} _followersUnsub = null; }
         _acceptedSet = _readAcceptedLocal();
+        _followingSet = _readFollowingLocal();
         if (!dbInst || !me) return;
 
         const applySnapshot = () => {
@@ -304,7 +353,7 @@
     async function _syncSocialSets() {
         const dbInst = _getDb();
         const me = _myEmail();
-        _followingSet = new Set();
+        _followingSet = _readFollowingLocal();
         _followerOfMeSet = new Set();
         _requestedSet = new Set();
         _acceptedSet = _readAcceptedLocal();
@@ -340,11 +389,14 @@
             _writeAcceptedLocal(_acceptedSet);
 
             const checkList = _creatorsCache.slice(0, 60);
+            const serverFollowing = new Set(_followingSet);
             await Promise.all(checkList.map(async (u) => {
                 if (!u.email || u.email === me) return;
                 const d = await dbInst.collection('users').doc(u.email).collection('followers').doc(me).get().catch(() => null);
-                if (d && d.exists) _followingSet.add(u.email);
+                if (d && d.exists) serverFollowing.add(u.email);
             }));
+            _followingSet = serverFollowing;
+            _writeFollowingLocal(_followingSet);
         } catch (e) {}
     }
 
@@ -599,6 +651,7 @@
         const delta = wasFollowing ? -1 : 1;
         if (wasFollowing) _followingSet.delete(cleanTarget);
         else _followingSet.add(cleanTarget);
+        _writeFollowingLocal(_followingSet);
         _updateCachedFollowerCount(cleanTarget, delta);
         _renderDirectoryCards();
 
@@ -616,10 +669,12 @@
             if (snap && snap.exists) {
                 await followerRef.delete();
                 await targetRef.set({
+                    email: cleanTarget,
                     followersCount: firebase.firestore.FieldValue.increment(-1),
                     subs: firebase.firestore.FieldValue.increment(-1)
                 }, { merge: true }).catch(() => {});
                 await meRef.set({
+                    email: me,
                     followingCount: firebase.firestore.FieldValue.increment(-1)
                 }, { merge: true }).catch(() => {});
                 _toast('Unfollowed channel.');
@@ -631,10 +686,12 @@
                     followedAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
                 await targetRef.set({
+                    email: cleanTarget,
                     followersCount: firebase.firestore.FieldValue.increment(1),
                     subs: firebase.firestore.FieldValue.increment(1)
                 }, { merge: true }).catch(() => {});
                 await meRef.set({
+                    email: me,
                     followingCount: firebase.firestore.FieldValue.increment(1)
                 }, { merge: true }).catch(() => {});
                 _toast('Following channel!');
@@ -782,6 +839,7 @@
 
     // Hook into sidebar / header "Creators & Profile Views" triggers
     document.addEventListener('click', (e) => {
+        if (e.target.closest('button[data-follow-email], button[data-req-email], button[data-msg-email]')) return;
         const btn = e.target.closest('a, button, div');
         if (!btn || btn.closest('#zynqraCreatorsOverlay') || btn.closest('#accountSwitcherDropdown')) return;
         const txt = (btn.textContent || '').trim().toLowerCase();
