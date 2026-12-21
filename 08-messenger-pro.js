@@ -59,6 +59,19 @@ const PRO_LOCAL_REQ_KEY = 'zynqra_pending_requests_inbox_v1';
 let _proMediaRecorder = null;
 let _proAudioChunks = [];
 let _proIsRecording = false;
+let _proReplyTarget = null;
+let _proReqBadgeUnsub1 = null;
+let _proReqBadgeUnsub2 = null;
+
+const PRO_CHAT_THEMES = {
+    cyan:    { name: 'Cyan Neon',    mineBg: '#00f2fe', mineText: '#090d16', peerBg: '#1e293b', peerText: '#f8fafc', accent: '#00f2fe' },
+    purple:  { name: 'Royal Purple', mineBg: '#8b5cf6', mineText: '#ffffff', peerBg: '#27203a', peerText: '#f5f3ff', accent: '#a78bfa' },
+    emerald: { name: 'Emerald Mint', mineBg: '#10b981', mineText: '#052e16', peerBg: '#172a26', peerText: '#ecfdf5', accent: '#34d399' },
+    coral:   { name: 'Sunset Coral', mineBg: '#f97316', mineText: '#ffffff', peerBg: '#2d211b', peerText: '#fff7ed', accent: '#fb923c' },
+    rose:    { name: 'Rose Gold',    mineBg: '#ec4899', mineText: '#ffffff', peerBg: '#2e1b26', peerText: '#fdf2f8', accent: '#f472b6' },
+    ocean:   { name: 'Ocean Blue',   mineBg: '#2563eb', mineText: '#ffffff', peerBg: '#17253d', peerText: '#eff6ff', accent: '#60a5fa' },
+    amber:   { name: 'Amber Flame',  mineBg: '#f59e0b', mineText: '#1c1917', peerBg: '#2c2516', peerText: '#fffbeb', accent: '#fbbf24' }
+};
 
 function _proNormEmail(email) {
     return String(email || '').toLowerCase().trim();
@@ -99,10 +112,11 @@ function _proGetPrefs(myEmail) {
         return {
             activeStatus: raw?.[me]?.activeStatus !== false,
             safetyFilter: raw?.[me]?.safetyFilter !== false,
-            blockUnknownRequests: raw?.[me]?.blockUnknownRequests === true
+            blockUnknownRequests: raw?.[me]?.blockUnknownRequests === true,
+            theme: PRO_CHAT_THEMES[raw?.[me]?.theme] ? raw[me].theme : 'cyan'
         };
     } catch (e) {
-        return { activeStatus: true, safetyFilter: true, blockUnknownRequests: false };
+        return { activeStatus: true, safetyFilter: true, blockUnknownRequests: false, theme: 'cyan' };
     }
 }
 
@@ -160,16 +174,30 @@ function _proSafeUrl(url, fallback) {
     return /^https?:\/\//i.test(s) ? s : fallback;
 }
 
+function _proIsSafeMedia(url) {
+    if (typeof isSafeMediaUrl === 'function') return isSafeMediaUrl(url);
+    const s = String(url || '').trim();
+    return /^https?:\/\/|^blob:/i.test(s);
+}
+
+function _proFormatText(text) {
+    if (typeof formatTextWithLinks === 'function') return formatTextWithLinks(text);
+    return _proEscapeHtml(text);
+}
+
 // =========================================================================
 // 1. MESSAGE REQUESTS SYNC & BADGES
 // =========================================================================
 function syncFirestoreMessageRequests(myEmail) {
     if (!myEmail) return;
-    db.collection("message_requests")
-        .where("receiverEmail", "==", _proNormEmail(myEmail))
+    const me = _proNormEmail(myEmail);
+    if (_proReqBadgeUnsub1) { _proReqBadgeUnsub1(); _proReqBadgeUnsub1 = null; }
+    if (_proReqBadgeUnsub2) { _proReqBadgeUnsub2(); _proReqBadgeUnsub2 = null; }
+    _proReqBadgeUnsub1 = db.collection("message_requests")
+        .where("receiverEmail", "==", me)
         .onSnapshot(() => updateMessengerRequestBadges(), () => {});
-    db.collection("messageRequests")
-        .where("toEmail", "==", _proNormEmail(myEmail))
+    _proReqBadgeUnsub2 = db.collection("messageRequests")
+        .where("toEmail", "==", me)
         .onSnapshot(() => updateMessengerRequestBadges(), () => {});
 }
 
@@ -206,24 +234,26 @@ function updateMessengerRequestBadges() {
     db.collection("message_requests")
         .where("receiverEmail", "==", me)
         .where("status", "==", "pending")
-        .onSnapshot((snap) => {
+        .get()
+        .then((snap) => {
             snap.forEach(d => {
                 const s = _proNormEmail(d.data()?.senderEmail);
                 if (s && !blockedSet.has(s)) uniqueSenders.add(s);
             });
             applyBadge();
-        }, applyBadge);
+        }).catch(applyBadge);
 
     db.collection("messageRequests")
         .where("toEmail", "==", me)
         .where("status", "==", "pending")
-        .onSnapshot((snap) => {
+        .get()
+        .then((snap) => {
             snap.forEach(d => {
                 const s = _proNormEmail(d.data()?.fromEmail);
                 if (s && !blockedSet.has(s)) uniqueSenders.add(s);
             });
             applyBadge();
-        }, applyBadge);
+        }).catch(applyBadge);
 }
 
 // =========================================================================
@@ -315,7 +345,7 @@ function buildProMessengerUI() {
             </div>
 
             <!-- Messages Feed -->
-            <div id="proChatMessagesBox" class="flex-1 overflow-y-auto p-3.5 space-y-2.5"></div>
+            <div id="proChatMessagesBox" class="flex-1 overflow-y-auto p-3.5 space-y-3"></div>
 
             <!-- Live Typing Indicator -->
             <div id="proTypingIndicatorBar" class="hidden px-4 py-1.5 flex items-center space-x-2 text-xs text-brand-cyan shrink-0">
@@ -323,6 +353,15 @@ function buildProMessengerUI() {
                     <span id="proTypingUserName" class="text-[11px] font-bold text-gray-300">Typing...</span>
                     <div class="zynqra-typing-bubble flex items-center"><span></span><span></span><span></span></div>
                 </div>
+            </div>
+
+            <!-- Reply Preview Bar -->
+            <div id="proReplyPreviewBar" class="hidden px-3 py-2 bg-[#111827] border-t border-brand-cyan/30 flex items-center justify-between gap-2 shrink-0">
+                <div class="min-w-0">
+                    <p class="text-[10px] font-bold text-brand-cyan">Replying to <span id="proReplyAuthor">User</span></p>
+                    <p id="proReplySnippet" class="text-[11px] text-gray-300 truncate"></p>
+                </div>
+                <button type="button" id="proCancelReplyBtn" class="w-6 h-6 rounded-full bg-white/10 text-white text-xs font-black cursor-pointer shrink-0">×</button>
             </div>
 
             <!-- Emoji Picker Bar -->
@@ -340,20 +379,20 @@ function buildProMessengerUI() {
                 <button type="button" class="pro-quick-chip bg-dark-800 hover:bg-dark-700 text-red-400 text-xs px-2.5 py-1 rounded-full cursor-pointer">❤️</button>
             </div>
 
-            <!-- Message Input Bar -->
-            <form id="proChatSendForm" class="flex items-center space-x-1.5 px-3 py-2.5 bg-[#0f172a] border-t border-white/10 shrink-0">
+            <!-- Message Input Bar (Compact so Send button never clips on mobile) -->
+            <form id="proChatSendForm" class="flex items-center gap-1 px-2 py-2 bg-[#0f172a] border-t border-white/10 shrink-0 w-full min-w-0">
                 <input type="file" id="proChatMediaFile" accept="image/*,video/*" class="hidden">
-                <button type="button" id="proChatEmojiBtn" class="w-9 h-9 rounded-full bg-dark-800 hover:bg-dark-700 text-amber-300 flex items-center justify-center cursor-pointer shrink-0" title="Emoji">
-                    <i class="fa-regular fa-face-smile text-sm"></i>
+                <button type="button" id="proChatEmojiBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-amber-300 flex items-center justify-center cursor-pointer shrink-0" title="Emoji">
+                    <i class="fa-regular fa-face-smile text-xs"></i>
                 </button>
-                <button type="button" id="proChatAttachMediaBtn" class="w-9 h-9 rounded-full bg-dark-800 hover:bg-dark-700 text-brand-cyan flex items-center justify-center cursor-pointer shrink-0" title="Attach Media">
-                    <i class="fa-solid fa-image text-sm"></i>
+                <button type="button" id="proChatAttachMediaBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-brand-cyan flex items-center justify-center cursor-pointer shrink-0" title="Attach Media">
+                    <i class="fa-solid fa-image text-xs"></i>
                 </button>
-                <button type="button" id="proChatVoiceBtn" class="w-9 h-9 rounded-full bg-dark-800 hover:bg-dark-700 text-emerald-400 flex items-center justify-center cursor-pointer shrink-0" title="Record Voice">
-                    <i class="fa-solid fa-microphone text-sm"></i>
+                <button type="button" id="proChatVoiceBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-emerald-400 flex items-center justify-center cursor-pointer shrink-0" title="Record Voice">
+                    <i class="fa-solid fa-microphone text-xs"></i>
                 </button>
-                <input type="text" id="proChatMessageInput" placeholder="Write a message..." autocomplete="off" class="flex-1 bg-dark-800 border border-white/10 rounded-full px-3.5 py-2 text-xs text-white outline-none focus:border-brand-cyan">
-                <button type="submit" id="proChatSubmitBtn" class="bg-brand-cyan hover:bg-cyan-400 text-dark-950 font-black px-4 py-2 rounded-full text-xs cursor-pointer shrink-0 transition">
+                <input type="text" id="proChatMessageInput" placeholder="Write a message..." autocomplete="off" class="flex-1 min-w-0 bg-dark-800 border border-white/10 rounded-full px-3 py-2 text-xs text-white outline-none focus:border-brand-cyan">
+                <button type="submit" id="proChatSubmitBtn" class="bg-brand-cyan hover:bg-cyan-400 text-dark-950 font-black px-3 py-2 rounded-full text-xs cursor-pointer shrink-0 transition whitespace-nowrap">
                     Send
                 </button>
             </form>
@@ -383,6 +422,12 @@ function buildProMessengerUI() {
     document.getElementById('proCreateGroupBtn').onclick = () => openCreateGroupModal();
     document.getElementById('proMsgSettingsBtn').onclick = () => openProMessagingSettings();
 
+    // Cancel reply
+    document.getElementById('proCancelReplyBtn').onclick = () => {
+        _proReplyTarget = null;
+        document.getElementById('proReplyPreviewBar')?.classList.add('hidden');
+    };
+
     // Block button in active thread
     document.getElementById('proThreadBlockBtn').onclick = async () => {
         if (!window._proActivePeer?.email) return;
@@ -405,6 +450,8 @@ function buildProMessengerUI() {
         if (window._proTypingUnsub) { window._proTypingUnsub(); window._proTypingUnsub = null; }
         window._proActivePeer = null;
         window._proActiveGroup = null;
+        _proReplyTarget = null;
+        document.getElementById('proReplyPreviewBar')?.classList.add('hidden');
         document.getElementById('messengerActiveThreadView').classList.add('hidden');
         document.getElementById('messengerInboxView').classList.remove('hidden');
         renderProMessengerInbox();
@@ -443,15 +490,16 @@ function buildProMessengerUI() {
                         : URL.createObjectURL(blob);
                     const myEmail = _proNormEmail(activeAuth.email);
                     const myName = currentUser?.name || activeAuth.displayName || 'User';
+                    const myAvatar = _proSafeUrl(currentUser?.avatar || activeAuth.photoURL, 'https://picsum.photos/seed/user/100/100');
                     if (window._proActiveGroup) {
                         await db.collection("group_messages").add({
-                            groupId: window._proActiveGroup.id, sender: myEmail, senderName: myName,
+                            groupId: window._proActiveGroup.id, sender: myEmail, senderName: myName, senderAvatar: myAvatar,
                             type: 'audio', mediaUrl: url, text: '', timestamp: firebase.firestore.FieldValue.serverTimestamp()
                         });
                     } else {
                         const roomId = [myEmail, window._proActivePeer.email].sort().join('_');
                         await db.collection("messages").add({
-                            roomId, sender: myEmail, senderName: myName, receiver: window._proActivePeer.email,
+                            roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar, receiver: window._proActivePeer.email,
                             type: 'audio', mediaUrl: url, text: '', seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
                         });
                     }
@@ -502,22 +550,27 @@ function buildProMessengerUI() {
         e.preventDefault();
         const activeAuth = firebase.auth().currentUser || currentUser;
         if (!activeAuth) { if (typeof openEasyAuthModal === 'function') openEasyAuthModal('login'); return; }
-        const text = _proEscapeHtml(msgInput.value.trim());
+        const rawText = msgInput.value.trim();
+        const text = _proEscapeHtml(rawText);
         if (!text || (typeof containsNSFWText === 'function' && containsNSFWText(text))) return;
 
         const myEmail = _proNormEmail(activeAuth.email);
         const safeMyKey = myEmail.replace(/[.@]/g, '_');
         const myName = currentUser?.name || activeAuth.displayName || myEmail.split('@')[0];
         const myAvatar = _proSafeUrl(currentUser?.avatar || activeAuth.photoURL, 'https://picsum.photos/seed/user/100/100');
+        const replyData = _proReplyTarget ? { id: _proReplyTarget.id, senderName: _proReplyTarget.senderName, text: _proReplyTarget.text } : null;
+
         msgInput.value = '';
         emojiBar.classList.add('hidden');
+        _proReplyTarget = null;
+        document.getElementById('proReplyPreviewBar')?.classList.add('hidden');
 
         if (window._proActiveGroup) {
             const grpId = window._proActiveGroup.id;
             db.collection("typing_status").doc(`group_${grpId}`).set({ [safeMyKey]: false }, { merge: true }).catch(() => {});
             await db.collection("group_messages").add({
                 groupId: grpId, sender: myEmail, senderName: myName, senderAvatar: myAvatar,
-                type: 'text', text, timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                type: 'text', text, replyTo: replyData, timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
         } else if (window._proActivePeer) {
             const peerEmail = _proNormEmail(window._proActivePeer.email);
@@ -531,7 +584,7 @@ function buildProMessengerUI() {
 
             await db.collection("messages").add({
                 roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar,
-                receiver: peerEmail, type: 'text', text, seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                receiver: peerEmail, type: 'text', text, replyTo: replyData, seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
 
             const reqRef = db.collection("message_requests").doc(roomId);
@@ -558,22 +611,109 @@ function buildProMessengerUI() {
         const url = await uploadMediaToCloudflareR2(file, 'chat_media');
         const myEmail = _proNormEmail(activeAuth.email);
         const myName = currentUser?.name || activeAuth.displayName || 'User';
+        const myAvatar = _proSafeUrl(currentUser?.avatar || activeAuth.photoURL, 'https://picsum.photos/seed/user/100/100');
         const mediaType = file.type.startsWith('video/') ? 'video' : 'image';
 
         if (window._proActiveGroup) {
             await db.collection("group_messages").add({
-                groupId: window._proActiveGroup.id, sender: myEmail, senderName: myName,
+                groupId: window._proActiveGroup.id, sender: myEmail, senderName: myName, senderAvatar: myAvatar,
                 type: mediaType, mediaUrl: url, text: '', timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
         } else {
             const roomId = [myEmail, window._proActivePeer.email].sort().join('_');
             await db.collection("messages").add({
-                roomId, sender: myEmail, senderName: myName, receiver: window._proActivePeer.email,
+                roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar, receiver: window._proActivePeer.email,
                 type: mediaType, mediaUrl: url, text: '', seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
         }
         mediaInp.value = '';
     };
+}
+
+// =========================================================================
+// MESSAGE ACTION SHEET (EDIT, REPLY, DELETE, EMOJI)
+// =========================================================================
+function openProMessageActionSheet(docId, msgData, isMine, isGroup) {
+    let sheet = document.getElementById('proMsgActionSheet');
+    if (!sheet) {
+        sheet = document.createElement('div');
+        sheet.id = 'proMsgActionSheet';
+        sheet.className = 'fixed inset-0 bg-black/75 z-[100001] flex items-end justify-center p-3';
+        document.body.appendChild(sheet);
+    }
+    const collectionName = isGroup ? 'group_messages' : 'messages';
+    const activeAuth = firebase.auth().currentUser || currentUser;
+    const myEmail = _proNormEmail(activeAuth?.email);
+
+    sheet.innerHTML = `
+        <div class="bg-[#111827] border border-white/15 rounded-2xl w-full max-w-sm p-3.5 space-y-3 text-white shadow-2xl">
+            <div class="flex items-center justify-around bg-dark-800 rounded-xl py-2">
+                ${['👍','❤️','😂','😮','😢','🙏','🔥'].map(em => `
+                    <button type="button" class="pro-sheet-emoji text-xl hover:scale-125 transition cursor-pointer" data-em="${em}">${em}</button>
+                `).join('')}
+            </div>
+            <div class="space-y-1.5">
+                <button type="button" id="proSheetReplyBtn" class="w-full text-left px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold flex items-center gap-2.5 cursor-pointer">
+                    <i class="fa-solid fa-reply text-brand-cyan"></i><span>Reply</span>
+                </button>
+                ${isMine ? `
+                    <button type="button" id="proSheetEditBtn" class="w-full text-left px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold flex items-center gap-2.5 cursor-pointer">
+                        <i class="fa-solid fa-pen text-amber-400"></i><span>Edit Message</span>
+                    </button>
+                    <button type="button" id="proSheetDeleteBtn" class="w-full text-left px-3.5 py-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 text-xs font-bold flex items-center gap-2.5 cursor-pointer">
+                        <i class="fa-solid fa-trash"></i><span>Delete Message</span>
+                    </button>
+                ` : ''}
+            </div>
+            <button type="button" id="proSheetCloseBtn" class="w-full py-2 rounded-xl bg-dark-800 text-gray-300 text-xs font-bold cursor-pointer">Cancel</button>
+        </div>
+    `;
+    sheet.classList.remove('hidden');
+
+    sheet.querySelector('#proSheetCloseBtn').onclick = () => sheet.classList.add('hidden');
+    sheet.onclick = (ev) => { if (ev.target === sheet) sheet.classList.add('hidden'); };
+
+    sheet.querySelectorAll('.pro-sheet-emoji').forEach(btn => {
+        btn.onclick = async () => {
+            const em = btn.getAttribute('data-em');
+            const key = myEmail.replace(/[.@]/g, '_');
+            await db.collection(collectionName).doc(docId).set({ reactions: { [key]: em } }, { merge: true }).catch(() => {});
+            sheet.classList.add('hidden');
+        };
+    });
+
+    sheet.querySelector('#proSheetReplyBtn').onclick = () => {
+        _proReplyTarget = { id: docId, senderName: msgData.senderName || msgData.sender || 'User', text: msgData.text || 'Media' };
+        const bar = document.getElementById('proReplyPreviewBar');
+        if (bar) {
+            document.getElementById('proReplyAuthor').innerText = _proReplyTarget.senderName;
+            document.getElementById('proReplySnippet').innerText = _proReplyTarget.text;
+            bar.classList.remove('hidden');
+        }
+        document.getElementById('proChatMessageInput')?.focus();
+        sheet.classList.add('hidden');
+    };
+
+    const editBtn = sheet.querySelector('#proSheetEditBtn');
+    if (editBtn) {
+        editBtn.onclick = async () => {
+            const nextText = prompt('Edit your message:', msgData.text || '');
+            if (nextText === null) return;
+            const clean = _proEscapeHtml(nextText.trim());
+            if (!clean) return;
+            await db.collection(collectionName).doc(docId).update({ text: clean, edited: true }).catch(() => {});
+            sheet.classList.add('hidden');
+        };
+    }
+
+    const delBtn = sheet.querySelector('#proSheetDeleteBtn');
+    if (delBtn) {
+        delBtn.onclick = async () => {
+            await db.collection(collectionName).doc(docId).delete().catch(() => {});
+            showToast('Message deleted.');
+            sheet.classList.add('hidden');
+        };
+    }
 }
 
 // =========================================================================
@@ -668,9 +808,6 @@ async function _proResolveRequestAction(action, reqId, peerEmail, myEmail) {
             db.collection("messageRequests").doc(`${peer}_${me}`).set({ status: 'accepted' }, { merge: true }).catch(() => {}),
             db.collection("messageRequests").doc(`${me}_${peer}`).set({ status: 'accepted' }, { merge: true }).catch(() => {})
         ]);
-        if (typeof window.zynqraAcceptMessageRequest === 'function') {
-            try { window.zynqraAcceptMessageRequest(reqId || roomId, peer); } catch (e) {}
-        }
         showToast('Request accepted!');
     } else if (action === 'delete') {
         _proUpdateLocalInboxRequest(me, peer, 'delete');
@@ -680,9 +817,6 @@ async function _proResolveRequestAction(action, reqId, peerEmail, myEmail) {
             db.collection("messageRequests").doc(`${peer}_${me}`).delete().catch(() => {}),
             db.collection("messageRequests").doc(`${me}_${peer}`).delete().catch(() => {})
         ]);
-        if (typeof window.zynqraDeleteMessageRequest === 'function') {
-            try { window.zynqraDeleteMessageRequest(reqId || roomId, peer); } catch (e) {}
-        }
         showToast('Request deleted.');
     } else if (action === 'block') {
         _proUpdateLocalInboxRequest(me, peer, 'blocked');
@@ -694,9 +828,6 @@ async function _proResolveRequestAction(action, reqId, peerEmail, myEmail) {
             db.collection("message_requests").doc(roomId).set({ status: 'blocked', blockedBy: me }, { merge: true }).catch(() => {}),
             db.collection("messageRequests").doc(`${peer}_${me}`).set({ status: 'blocked', blockedBy: me }, { merge: true }).catch(() => {})
         ]);
-        if (typeof window.zynqraBlockMessageRequest === 'function') {
-            try { window.zynqraBlockMessageRequest(reqId || roomId, peer); } catch (e) {}
-        }
         showToast('User blocked.');
     }
     updateMessengerRequestBadges();
@@ -726,7 +857,7 @@ async function proUnblockUser(targetEmail) {
 }
 
 // =========================================================================
-// 3. GROUP CREATION & MESSAGING SETTINGS MODALS
+// 3. GROUP CREATION (WITH PROFILE AVATAR) & MESSAGING SETTINGS MODALS
 // =========================================================================
 async function openCreateGroupModal() {
     const activeAuthUser = firebase.auth().currentUser || currentUser;
@@ -744,9 +875,15 @@ async function openCreateGroupModal() {
                     <h3 class="text-white font-bold text-sm"><i class="fa-solid fa-users text-brand-cyan mr-1.5"></i>Create Group</h3>
                     <button type="button" id="closeCreateGroupModal" class="text-gray-400 hover:text-white cursor-pointer font-black">×</button>
                 </div>
-                <input type="text" id="newGroupNameInput" placeholder="Group Name..." class="w-full bg-dark-800 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none focus:border-brand-cyan">
+                <div class="flex items-center gap-3">
+                    <label class="relative w-14 h-14 rounded-full bg-dark-800 border border-brand-cyan/40 flex items-center justify-center overflow-hidden cursor-pointer shrink-0">
+                        <img id="newGroupAvatarPreview" src="https://ui-avatars.com/api/?name=Group&background=00f2fe&color=090d16" class="w-full h-full object-cover">
+                        <input type="file" id="newGroupAvatarFile" accept="image/*" class="hidden">
+                    </label>
+                    <input type="text" id="newGroupNameInput" placeholder="Group Name..." class="flex-1 bg-dark-800 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none focus:border-brand-cyan">
+                </div>
                 <p class="text-[11px] font-bold text-gray-300">Select Members:</p>
-                <div id="groupMembersChecklist" class="max-h-60 overflow-y-auto space-y-1.5"></div>
+                <div id="groupMembersChecklist" class="max-h-56 overflow-y-auto space-y-1.5"></div>
                 <button type="button" id="confirmCreateGroupBtn" class="w-full bg-brand-cyan hover:bg-cyan-400 text-dark-950 font-black py-2.5 rounded-xl text-xs cursor-pointer transition">Create Group Now</button>
             </div>
         `;
@@ -757,7 +894,20 @@ async function openCreateGroupModal() {
     }
 
     const nameInp = document.getElementById('newGroupNameInput');
+    const avatarFileInp = document.getElementById('newGroupAvatarFile');
+    const avatarPreview = document.getElementById('newGroupAvatarPreview');
+    let selectedGroupAvatarFile = null;
     if (nameInp) nameInp.value = '';
+    if (avatarPreview) avatarPreview.src = 'https://ui-avatars.com/api/?name=Group&background=00f2fe&color=090d16';
+    if (avatarFileInp) {
+        avatarFileInp.value = '';
+        avatarFileInp.onchange = (ev) => {
+            const f = ev.target.files?.[0];
+            if (!f) return;
+            selectedGroupAvatarFile = f;
+            avatarPreview.src = URL.createObjectURL(f);
+        };
+    }
 
     const checklist = document.getElementById('groupMembersChecklist');
     if (checklist) checklist.innerHTML = `<p class="text-xs text-gray-400 text-center py-4">Loading members...</p>`;
@@ -809,15 +959,20 @@ async function openCreateGroupModal() {
         if (selectedMembers.length < 2) { showToast('Select at least 1 member.', 'error'); return; }
 
         try {
+            let groupAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(rawName)}&background=00f2fe&color=090d16`;
+            if (selectedGroupAvatarFile && typeof uploadMediaToCloudflareR2 === 'function') {
+                showToast('Uploading group avatar...');
+                groupAvatar = await uploadMediaToCloudflareR2(selectedGroupAvatarFile, 'group_avatars');
+            }
             const grpDoc = await db.collection("chat_groups").add({
                 name: rawName, members: selectedMembers, createdBy: myEmail,
-                avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(rawName)}&background=00f2fe&color=090d16`,
+                avatar: groupAvatar,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
             modal.classList.add('hidden');
             showToast(`Group "${rawName}" created!`);
             await renderProMessengerInbox();
-            openProGroupThread({ id: grpDoc.id, name: rawName, members: selectedMembers });
+            openProGroupThread({ id: grpDoc.id, name: rawName, members: selectedMembers, avatar: groupAvatar });
         } catch (err) {
             showToast('Failed to create group: ' + _proEscapeHtml(err.message), 'error');
         }
@@ -851,9 +1006,22 @@ async function openProMessagingSettings() {
             <div id="settCreateGroupRow" class="bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-brand-cyan">
                 <div class="flex items-center space-x-3">
                     <i class="fa-solid fa-users text-brand-cyan text-base"></i>
-                    <div><p class="text-sm font-bold">Create New Group</p><p class="text-[11px] text-gray-400">Start a group chat with friends</p></div>
+                    <div><p class="text-sm font-bold">Create New Group</p><p class="text-[11px] text-gray-400">Start a group chat with profile photo</p></div>
                 </div>
                 <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
+            </div>
+
+            <!-- 7 Chat Theme Colors -->
+            <div class="bg-dark-900 border border-white/10 rounded-xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <p class="text-xs font-extrabold uppercase text-brand-cyan">Chat Theme Colors (7)</p>
+                    <span class="text-[11px] text-gray-400">${PRO_CHAT_THEMES[prefs.theme]?.name || 'Cyan Neon'}</span>
+                </div>
+                <div class="grid grid-cols-7 gap-2">
+                    ${Object.entries(PRO_CHAT_THEMES).map(([key, th]) => `
+                        <button type="button" data-theme-key="${key}" title="${th.name}" class="pro-theme-swatch h-9 rounded-full border-2 cursor-pointer transition ${prefs.theme === key ? 'border-white scale-110' : 'border-white/20'}" style="background:${th.mineBg};"></button>
+                    `).join('')}
+                </div>
             </div>
 
             <!-- Action Buttons Row: Requests, Block Request, Active Status, Safety -->
@@ -890,6 +1058,16 @@ async function openProMessagingSettings() {
         document.getElementById('settRequestsSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
+    modal.querySelectorAll('.pro-theme-swatch').forEach(sw => {
+        sw.onclick = () => {
+            const key = sw.getAttribute('data-theme-key');
+            const next = { ..._proGetPrefs(myEmail), theme: key };
+            _proSavePrefs(myEmail, next);
+            showToast(`Theme changed to ${PRO_CHAT_THEMES[key]?.name || key}`);
+            openProMessagingSettings();
+        };
+    });
+
     modal.querySelector('#settToggleBlockReqBtn').onclick = () => {
         const next = { ..._proGetPrefs(myEmail), blockUnknownRequests: !prefs.blockUnknownRequests };
         _proSavePrefs(myEmail, next);
@@ -917,7 +1095,6 @@ async function openProMessagingSettings() {
         db.collection("messageRequests").where("toEmail", "==", myEmail).get().catch(() => null)
     ]);
 
-    // Strict Map deduplication by sender email (and ignoring blocked users)
     const dedupMap = new Map();
     const putReq = (sender, item) => {
         const s = _proNormEmail(sender);
@@ -968,11 +1145,13 @@ async function openProMessagingSettings() {
         settBadge.classList.toggle('hidden', pendingList.length === 0);
     }
 
-    if (pendingList.length === 0) {
-        reqContainer.innerHTML = `<p class="text-xs text-gray-500 text-center py-6 bg-dark-900 rounded-xl border border-white/5">No pending message requests.</p>`;
-    } else {
+    const renderReqRows = () => {
+        if (pendingList.length === 0) {
+            reqContainer.innerHTML = `<p class="text-xs text-gray-500 text-center py-6 bg-dark-900 rounded-xl border border-white/5">No pending message requests.</p>`;
+            return;
+        }
         reqContainer.innerHTML = pendingList.map(r => `
-            <div class="bg-dark-900 border border-white/10 p-3 rounded-xl flex items-center justify-between gap-2">
+            <div data-req-row="${_proEscapeAttr(r.senderEmail)}" class="bg-dark-900 border border-white/10 p-3 rounded-xl flex items-center justify-between gap-2">
                 <div class="flex items-center space-x-2.5 min-w-0">
                     <img src="${_proEscapeAttr(_proSafeUrl(r.senderAvatar, 'https://picsum.photos/seed/user/100/100'))}" class="w-10 h-10 rounded-full object-cover shrink-0">
                     <div class="min-w-0">
@@ -988,28 +1167,27 @@ async function openProMessagingSettings() {
             </div>
         `).join('');
 
-        reqContainer.querySelectorAll('.pro-req-accept').forEach(btn => {
-            btn.onclick = async () => {
-                btn.disabled = true;
-                await _proResolveRequestAction('accept', btn.getAttribute('data-req-id'), btn.getAttribute('data-req-email'), myEmail);
-                openProMessagingSettings();
-            };
-        });
-        reqContainer.querySelectorAll('.pro-req-delete').forEach(btn => {
-            btn.onclick = async () => {
-                btn.disabled = true;
-                await _proResolveRequestAction('delete', btn.getAttribute('data-req-id'), btn.getAttribute('data-req-email'), myEmail);
-                openProMessagingSettings();
-            };
-        });
-        reqContainer.querySelectorAll('.pro-req-block').forEach(btn => {
-            btn.onclick = async () => {
-                btn.disabled = true;
-                await _proResolveRequestAction('block', btn.getAttribute('data-req-id'), btn.getAttribute('data-req-email'), myEmail);
-                openProMessagingSettings();
-            };
-        });
-    }
+        const bindAct = (cls, act) => {
+            reqContainer.querySelectorAll(cls).forEach(btn => {
+                btn.onclick = async () => {
+                    const peer = btn.getAttribute('data-req-email');
+                    const rid = btn.getAttribute('data-req-id');
+                    btn.disabled = true;
+                    await _proResolveRequestAction(act, rid, peer, myEmail);
+                    const row = reqContainer.querySelector(`[data-req-row="${CSS.escape(peer)}"]`);
+                    if (row) row.remove();
+                    if (!reqContainer.querySelector('[data-req-row]')) {
+                        reqContainer.innerHTML = `<p class="text-xs text-gray-500 text-center py-6 bg-dark-900 rounded-xl border border-white/5">No pending message requests.</p>`;
+                    }
+                    if (act === 'block') openProMessagingSettings();
+                };
+            });
+        };
+        bindAct('.pro-req-accept', 'accept');
+        bindAct('.pro-req-delete', 'delete');
+        bindAct('.pro-req-block', 'block');
+    };
+    renderReqRows();
 
     // Blocked Users section with Unblock button
     const blockedBox = document.getElementById('settBlockedUsersContainer');
@@ -1073,7 +1251,6 @@ async function renderProMessengerInbox(searchFilter = '') {
         return em && em !== myEmail && !blockedSet.has(em);
     });
 
-    // Render Notes & Stories Bar
     if (notesStoriesBar) {
         let stories = [];
         try {
@@ -1139,11 +1316,10 @@ async function renderProMessengerInbox(searchFilter = '') {
         grpSnap.forEach(doc => {
             const g = { id: doc.id, ...doc.data() };
             if (searchFilter && !(g.name || '').toLowerCase().includes(searchFilter)) return;
+            const gAv = _proSafeUrl(g.avatar, `https://ui-avatars.com/api/?name=${encodeURIComponent(g.name || 'Group')}&background=00f2fe&color=090d16`);
             groupsHtml += `
                 <div class="flex items-center space-x-3 px-4 py-3 hover:bg-white/5 cursor-pointer transition" data-group-id="${_proEscapeAttr(g.id)}">
-                    <div class="w-12 h-12 rounded-full bg-brand-cyan/20 border border-brand-cyan flex items-center justify-center text-brand-cyan shrink-0">
-                        <i class="fa-solid fa-users text-base"></i>
-                    </div>
+                    <img src="${_proEscapeAttr(gAv)}" class="w-12 h-12 rounded-full object-cover border border-brand-cyan shrink-0">
                     <div class="flex-1 min-w-0">
                         <div class="flex items-center justify-between"><h4 class="text-sm font-bold text-white truncate">${_proEscapeHtml(g.name)}</h4><span class="text-[10px] text-brand-cyan font-bold">Group</span></div>
                         <p class="text-xs text-gray-400 truncate">${(g.members || []).length} members • Tap to chat</p>
@@ -1219,8 +1395,12 @@ window.openChatWithUser = async function (peerEmail) {
     threadView.classList.remove('hidden');
     threadView.classList.add('flex');
 
+    const peerAvatar = _proSafeUrl(peerObj.avatar, 'https://picsum.photos/seed/user/100/100');
+    const myAvatar = _proSafeUrl(currentUser?.avatar || activeAuth.photoURL, 'https://picsum.photos/seed/user/100/100');
+    const theme = PRO_CHAT_THEMES[_proGetPrefs(myEmail).theme] || PRO_CHAT_THEMES.cyan;
+
     document.getElementById('proThreadName').innerText = peerObj.name || cleanPeer;
-    document.getElementById('proThreadAvatar').src = _proSafeUrl(peerObj.avatar, 'https://picsum.photos/seed/user/100/100');
+    document.getElementById('proThreadAvatar').src = peerAvatar;
     document.getElementById('proThreadStatus').innerText = (typeof isUserOnline === 'function' && isUserOnline(peerObj.lastSeen)) ? 'Active now' : 'Offline';
 
     const roomId = [myEmail, cleanPeer].sort().join('_');
@@ -1258,43 +1438,39 @@ window.openChatWithUser = async function (peerEmail) {
 
     if (window._proChatUnsub) window._proChatUnsub();
     const msgBox = document.getElementById('proChatMessagesBox');
-    window._proChatUnsub = db.collection("messages").where("roomId", "==", roomId).orderBy("timestamp", "asc").onSnapshot((snap) => {
+    window._proChatUnsub = db.collection("messages").where("roomId", "==", roomId).onSnapshot((snap) => {
         if (!msgBox) return;
         msgBox.innerHTML = '';
         if (snap.empty) { msgBox.innerHTML = `<p class="text-center text-gray-500 text-xs py-8">Say Assalamu Alaikum or start chatting!</p>`; return; }
-        snap.forEach(doc => {
+        const docs = snap.docs.slice().sort((a, b) => (a.data().timestamp?.seconds || 0) - (b.data().timestamp?.seconds || 0));
+        docs.forEach(doc => {
             const m = doc.data();
             const isMine = _proNormEmail(m.sender) === myEmail;
             if (!isMine && m.seen === false) {
                 doc.ref.update({ seen: true }).catch(() => {});
             }
             const bubble = document.createElement('div');
-            bubble.className = `flex flex-col max-w-[78%] ${isMine ? 'ml-auto items-end' : 'mr-auto items-start'}`;
-            let mediaHtml = '';
-            if (m.type === 'image' && isSafeMediaUrl(m.mediaUrl)) mediaHtml = `<img src="${_proEscapeAttr(m.mediaUrl)}" class="rounded-xl max-h-60 object-cover mb-1">`;
-            else if (m.type === 'video' && isSafeMediaUrl(m.mediaUrl)) mediaHtml = `<video src="${_proEscapeAttr(m.mediaUrl)}" controls class="rounded-xl max-h-60 mb-1"></video>`;
-            else if (m.type === 'audio' && isSafeMediaUrl(m.mediaUrl)) mediaHtml = `<audio src="${_proEscapeAttr(m.mediaUrl)}" controls class="max-w-full mb-1"></audio>`;
+            bubble.className = `flex items-end gap-2 max-w-[85%] ${isMine ? 'ml-auto flex-row-reverse' : 'mr-auto'}`;
+            const avatarSrc = _proSafeUrl(m.senderAvatar, isMine ? myAvatar : peerAvatar);
 
+            let mediaHtml = '';
+            if (m.type === 'image' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<img src="${_proEscapeAttr(m.mediaUrl)}" class="rounded-xl max-h-60 object-cover mb-1">`;
+            else if (m.type === 'video' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<video src="${_proEscapeAttr(m.mediaUrl)}" controls class="rounded-xl max-h-60 mb-1"></video>`;
+            else if (m.type === 'audio' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<audio src="${_proEscapeAttr(m.mediaUrl)}" controls class="max-w-full mb-1"></audio>`;
+
+            const replyHtml = m.replyTo ? `<div class="text-[10px] opacity-80 border-l-2 border-current pl-2 mb-1 truncate">↩ ${_proEscapeHtml(m.replyTo.senderName || '')}: ${_proEscapeHtml(m.replyTo.text || '')}</div>` : '';
             const reactions = m.reactions && typeof m.reactions === 'object' ? Object.values(m.reactions) : [];
             const rxHtml = reactions.length ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-white/10 text-[11px] mt-1">${reactions.join(' ')}</span>` : '';
-            const statusTip = isMine ? `<span class="text-[9px] text-gray-400 mt-0.5 px-1">${m.seen ? 'Seen' : 'Sent'}</span>` : '';
+            const statusTip = isMine ? `<span class="text-[9px] text-gray-400 mt-0.5 px-1">${m.edited ? 'Edited • ' : ''}${m.seen ? 'Seen' : 'Sent'}</span>` : '';
 
             bubble.innerHTML = `
-                <div class="${isMine ? 'bg-brand-cyan text-dark-950 font-semibold' : 'bg-[#1e293b] text-white'} px-3.5 py-2 rounded-2xl text-xs break-words shadow">${mediaHtml}${m.text ? `<span>${formatTextWithLinks(m.text)}</span>` : ''}</div>
-                <div class="flex items-center gap-1 mt-0.5 px-1">
-                    ${['👍','❤️','😂','😮','😢','🙏'].map(em => `<button type="button" class="text-[10px] opacity-60 hover:opacity-100 cursor-pointer" data-rx-doc="${_proEscapeAttr(doc.id)}" data-rx="${em}">${em}</button>`).join('')}
-                    ${rxHtml}
-                    ${statusTip}
+                <img src="${_proEscapeAttr(avatarSrc)}" class="w-7 h-7 rounded-full object-cover border border-white/15 shrink-0">
+                <div class="flex flex-col ${isMine ? 'items-end' : 'items-start'} min-w-0">
+                    <div class="pro-msg-bubble px-3.5 py-2 rounded-2xl text-xs break-words shadow cursor-pointer" style="background:${isMine ? theme.mineBg : theme.peerBg};color:${isMine ? theme.mineText : theme.peerText};font-weight:${isMine ? '600' : '400'};">${replyHtml}${mediaHtml}${m.text ? `<span>${_proFormatText(m.text)}</span>` : ''}</div>
+                    <div class="flex items-center gap-1 mt-0.5 px-1">${rxHtml}${statusTip}</div>
                 </div>
             `;
-            bubble.querySelectorAll('[data-rx-doc]').forEach(rxBtn => {
-                rxBtn.onclick = () => {
-                    const key = myEmail.replace(/[.@]/g, '_');
-                    db.collection("messages").doc(rxBtn.getAttribute('data-rx-doc')).set({
-                        reactions: { [key]: rxBtn.getAttribute('data-rx') }
-                    }, { merge: true }).catch(() => {});
-                };
-            });
+            bubble.querySelector('.pro-msg-bubble').onclick = () => openProMessageActionSheet(doc.id, m, isMine, false);
             msgBox.appendChild(bubble);
         });
         msgBox.scrollTop = msgBox.scrollHeight;
@@ -1305,6 +1481,7 @@ function openProGroupThread(groupObj) {
     const activeAuth = firebase.auth().currentUser || currentUser;
     if (!activeAuth || !groupObj) return;
     const myEmail = _proNormEmail(activeAuth.email);
+    const theme = PRO_CHAT_THEMES[_proGetPrefs(myEmail).theme] || PRO_CHAT_THEMES.cyan;
 
     window._proActivePeer = null;
     window._proActiveGroup = groupObj;
@@ -1321,23 +1498,36 @@ function openProGroupThread(groupObj) {
 
     if (window._proChatUnsub) window._proChatUnsub();
     const msgBox = document.getElementById('proChatMessagesBox');
-    window._proChatUnsub = db.collection("group_messages").where("groupId", "==", groupObj.id).orderBy("timestamp", "asc").onSnapshot((snap) => {
+    window._proChatUnsub = db.collection("group_messages").where("groupId", "==", groupObj.id).onSnapshot((snap) => {
         if (!msgBox) return;
         msgBox.innerHTML = '';
         if (snap.empty) { msgBox.innerHTML = `<p class="text-center text-gray-500 text-xs py-8">Group created! Send the first message.</p>`; return; }
-        snap.forEach(doc => {
+        const docs = snap.docs.slice().sort((a, b) => (a.data().timestamp?.seconds || 0) - (b.data().timestamp?.seconds || 0));
+        docs.forEach(doc => {
             const m = doc.data();
             const isMine = _proNormEmail(m.sender) === myEmail;
             const bubble = document.createElement('div');
-            bubble.className = `flex flex-col max-w-[78%] ${isMine ? 'ml-auto items-end' : 'mr-auto items-start'}`;
+            bubble.className = `flex items-end gap-2 max-w-[85%] ${isMine ? 'ml-auto flex-row-reverse' : 'mr-auto'}`;
+            const avatarSrc = _proSafeUrl(m.senderAvatar, 'https://picsum.photos/seed/user/100/100');
+
             let mediaHtml = '';
-            if (m.type === 'image' && isSafeMediaUrl(m.mediaUrl)) mediaHtml = `<img src="${_proEscapeAttr(m.mediaUrl)}" class="rounded-xl max-h-60 object-cover mb-1">`;
-            else if (m.type === 'video' && isSafeMediaUrl(m.mediaUrl)) mediaHtml = `<video src="${_proEscapeAttr(m.mediaUrl)}" controls class="rounded-xl max-h-60 mb-1"></video>`;
-            else if (m.type === 'audio' && isSafeMediaUrl(m.mediaUrl)) mediaHtml = `<audio src="${_proEscapeAttr(m.mediaUrl)}" controls class="max-w-full mb-1"></audio>`;
+            if (m.type === 'image' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<img src="${_proEscapeAttr(m.mediaUrl)}" class="rounded-xl max-h-60 object-cover mb-1">`;
+            else if (m.type === 'video' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<video src="${_proEscapeAttr(m.mediaUrl)}" controls class="rounded-xl max-h-60 mb-1"></video>`;
+            else if (m.type === 'audio' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<audio src="${_proEscapeAttr(m.mediaUrl)}" controls class="max-w-full mb-1"></audio>`;
+
+            const replyHtml = m.replyTo ? `<div class="text-[10px] opacity-80 border-l-2 border-current pl-2 mb-1 truncate">↩ ${_proEscapeHtml(m.replyTo.senderName || '')}: ${_proEscapeHtml(m.replyTo.text || '')}</div>` : '';
+            const reactions = m.reactions && typeof m.reactions === 'object' ? Object.values(m.reactions) : [];
+            const rxHtml = reactions.length ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-white/10 text-[11px] mt-1">${reactions.join(' ')}</span>` : '';
+
             bubble.innerHTML = `
-                ${!isMine ? `<span class="text-[9px] text-gray-400 mb-0.5 px-1">${_proEscapeHtml(m.senderName || 'Member')}</span>` : ''}
-                <div class="${isMine ? 'bg-brand-cyan text-dark-950 font-semibold' : 'bg-[#1e293b] text-white'} px-3.5 py-2 rounded-2xl text-xs break-words shadow">${mediaHtml}${m.text ? `<span>${formatTextWithLinks(m.text)}</span>` : ''}</div>
+                <img src="${_proEscapeAttr(avatarSrc)}" class="w-7 h-7 rounded-full object-cover border border-white/15 shrink-0">
+                <div class="flex flex-col ${isMine ? 'items-end' : 'items-start'} min-w-0">
+                    ${!isMine ? `<span class="text-[9px] text-gray-400 mb-0.5 px-1">${_proEscapeHtml(m.senderName || 'Member')}</span>` : ''}
+                    <div class="pro-msg-bubble px-3.5 py-2 rounded-2xl text-xs break-words shadow cursor-pointer" style="background:${isMine ? theme.mineBg : theme.peerBg};color:${isMine ? theme.mineText : theme.peerText};font-weight:${isMine ? '600' : '400'};">${replyHtml}${mediaHtml}${m.text ? `<span>${_proFormatText(m.text)}</span>` : ''}</div>
+                    <div class="flex items-center gap-1 mt-0.5 px-1">${rxHtml}${m.edited ? '<span class="text-[9px] text-gray-400">Edited</span>' : ''}</div>
+                </div>
             `;
+            bubble.querySelector('.pro-msg-bubble').onclick = () => openProMessageActionSheet(doc.id, m, isMine, true);
             msgBox.appendChild(bubble);
         });
         msgBox.scrollTop = msgBox.scrollHeight;
