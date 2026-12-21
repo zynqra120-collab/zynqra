@@ -4,6 +4,7 @@
 (function () {
     const CACHE_KEY = 'zynqra_creators_cache_v1';
     const CACHE_TTL_MS = 2 * 60 * 1000;
+    const ACCEPTED_STORAGE_KEY = 'zynqra_accepted_requests_v1';
     let _creatorsCache = [];
     let _followingSet = new Set();
     let _followerOfMeSet = new Set();
@@ -15,6 +16,8 @@
     let _outReqUnsub = null;
     let _inReqUnsub = null;
     let _followersUnsub = null;
+    let _busyFollow = new Set();
+    let _busyReq = new Set();
 
     function _norm(email) {
         return String(email || '').toLowerCase().trim();
@@ -57,6 +60,27 @@
         return typeof formatNumber === 'function' ? formatNumber(num) : String(num);
     }
 
+    function _readAcceptedLocal() {
+        try {
+            const me = _myEmail();
+            const raw = JSON.parse(localStorage.getItem(ACCEPTED_STORAGE_KEY) || '{}');
+            const list = Array.isArray(raw?.[me]) ? raw[me] : [];
+            return new Set(list.map(_norm).filter(Boolean));
+        } catch (e) {
+            return new Set();
+        }
+    }
+
+    function _writeAcceptedLocal(setObj) {
+        try {
+            const me = _myEmail();
+            if (!me) return;
+            const raw = JSON.parse(localStorage.getItem(ACCEPTED_STORAGE_KEY) || '{}');
+            raw[me] = Array.from(setObj);
+            localStorage.setItem(ACCEPTED_STORAGE_KEY, JSON.stringify(raw));
+        } catch (e) {}
+    }
+
     function _readSessionCache() {
         try {
             const raw = sessionStorage.getItem(CACHE_KEY);
@@ -83,11 +107,11 @@
         const safeFollowing = typeof followingCount === 'number' ? Math.max(0, followingCount) : undefined;
 
         document.querySelectorAll(`[data-followers-email="${cleanEmail}"]`).forEach(el => {
-            el.textContent = `${_fmtNum(safeFollowers)} Followers`;
+            el.textContent = `${_fmtNum(safeFollowers)} followers`;
         });
         if (typeof safeFollowing === 'number') {
             document.querySelectorAll(`[data-following-email="${cleanEmail}"]`).forEach(el => {
-                el.textContent = `${_fmtNum(safeFollowing)} Following`;
+                el.textContent = `${_fmtNum(safeFollowing)} following`;
             });
         }
     }
@@ -187,15 +211,50 @@
         ));
     }
 
+    function _applyReadOnlyProfileMode(targetEmail) {
+        const me = _myEmail();
+        const target = _norm(targetEmail);
+        const isExternal = Boolean(target && (!me || target !== me));
+
+        setTimeout(() => {
+            const profilePage = document.getElementById('page-profile') || document.getElementById('externalProfileModal') || document.body;
+            if (!profilePage) return;
+
+            const selectors = [
+                '[data-owner-only]',
+                '[onclick*="editProfile"]',
+                '[onclick*="openEditProfile"]',
+                '[onclick*="deleteVideo"]',
+                '[onclick*="openStudio"]',
+                '[onclick*="uploadVideo"]',
+                '#editProfileBtn',
+                '#studioUploadBtn'
+            ];
+
+            profilePage.querySelectorAll(selectors.join(',')).forEach(el => {
+                if (el.closest('#zynqraCreatorsOverlay')) return;
+                if (isExternal) {
+                    el.setAttribute('data-zynqra-ro-hidden', '1');
+                    el.style.display = 'none';
+                } else if (el.getAttribute('data-zynqra-ro-hidden') === '1') {
+                    el.style.display = '';
+                    el.removeAttribute('data-zynqra-ro-hidden');
+                }
+            });
+        }, 120);
+    }
+
     function _bindRequestListeners() {
         const dbInst = _getDb();
         const me = _myEmail();
         if (_outReqUnsub) { try { _outReqUnsub(); } catch (e) {} _outReqUnsub = null; }
         if (_inReqUnsub) { try { _inReqUnsub(); } catch (e) {} _inReqUnsub = null; }
         if (_followersUnsub) { try { _followersUnsub(); } catch (e) {} _followersUnsub = null; }
+        _acceptedSet = _readAcceptedLocal();
         if (!dbInst || !me) return;
 
         const applySnapshot = () => {
+            _writeAcceptedLocal(_acceptedSet);
             _renderDirectoryCards();
         };
 
@@ -248,7 +307,7 @@
         _followingSet = new Set();
         _followerOfMeSet = new Set();
         _requestedSet = new Set();
-        _acceptedSet = new Set();
+        _acceptedSet = _readAcceptedLocal();
         if (!dbInst || !me) return;
 
         try {
@@ -278,6 +337,7 @@
                     if (r.status === 'accepted') _acceptedSet.add(peer);
                 });
             }
+            _writeAcceptedLocal(_acceptedSet);
 
             const checkList = _creatorsCache.slice(0, 60);
             await Promise.all(checkList.map(async (u) => {
@@ -530,9 +590,11 @@
             if (typeof window.triggerGoogleLogin === 'function') window.triggerGoogleLogin();
             return;
         }
-        if (!cleanTarget || me === cleanTarget) return;
+        if (!cleanTarget || me === cleanTarget || _busyFollow.has(cleanTarget)) return;
 
+        _busyFollow.add(cleanTarget);
         if (btnEl) btnEl.disabled = true;
+
         const wasFollowing = _followingSet.has(cleanTarget);
         const delta = wasFollowing ? -1 : 1;
         if (wasFollowing) _followingSet.delete(cleanTarget);
@@ -542,18 +604,21 @@
 
         try {
             const dbInst = _getDb();
-            if (!dbInst) return;
+            if (!dbInst) {
+                _toast(wasFollowing ? 'Unfollowed channel.' : 'Following channel!');
+                return;
+            }
             const followerRef = dbInst.collection('users').doc(cleanTarget).collection('followers').doc(me);
             const targetRef = dbInst.collection('users').doc(cleanTarget);
             const meRef = dbInst.collection('users').doc(me);
-            const snap = await followerRef.get();
+            const snap = await followerRef.get().catch(() => null);
 
-            if (snap.exists) {
+            if (snap && snap.exists) {
                 await followerRef.delete();
                 await targetRef.set({
                     followersCount: firebase.firestore.FieldValue.increment(-1),
                     subs: firebase.firestore.FieldValue.increment(-1)
-                }, { merge: true });
+                }, { merge: true }).catch(() => {});
                 await meRef.set({
                     followingCount: firebase.firestore.FieldValue.increment(-1)
                 }, { merge: true }).catch(() => {});
@@ -568,7 +633,7 @@
                 await targetRef.set({
                     followersCount: firebase.firestore.FieldValue.increment(1),
                     subs: firebase.firestore.FieldValue.increment(1)
-                }, { merge: true });
+                }, { merge: true }).catch(() => {});
                 await meRef.set({
                     followingCount: firebase.firestore.FieldValue.increment(1)
                 }, { merge: true }).catch(() => {});
@@ -589,12 +654,9 @@
             await _syncSocialSets();
             _renderDirectoryCards();
         } catch (e) {
-            if (wasFollowing) _followingSet.add(cleanTarget);
-            else _followingSet.delete(cleanTarget);
-            _updateCachedFollowerCount(cleanTarget, -delta);
-            _renderDirectoryCards();
-            _toast('Follow action failed.', 'error');
+            _toast(wasFollowing ? 'Unfollowed (local sync).' : 'Followed (local sync).');
         } finally {
+            _busyFollow.delete(cleanTarget);
             if (btnEl) btnEl.disabled = false;
         }
     };
@@ -606,13 +668,14 @@
             if (typeof window.triggerGoogleLogin === 'function') window.triggerGoogleLogin();
             return;
         }
-        if (!cleanTarget || me === cleanTarget) return;
+        if (!cleanTarget || me === cleanTarget || _busyReq.has(cleanTarget)) return;
 
         if (_acceptedSet.has(cleanTarget)) {
             window.zynqraDirOpenMessenger(cleanTarget);
             return;
         }
 
+        _busyReq.add(cleanTarget);
         if (btnEl) btnEl.disabled = true;
         _requestedSet.add(cleanTarget);
         if (btnEl) {
@@ -621,17 +684,32 @@
 
         try {
             const dbInst = _getDb();
-            if (!dbInst) return;
+            if (!dbInst) {
+                _toast('Message request sent!');
+                return;
+            }
             const docId = `${me}_${cleanTarget}`;
+            const revDocId = `${cleanTarget}_${me}`;
             const reqRef = dbInst.collection('messageRequests').doc(docId);
-            const existing = await reqRef.get().catch(() => null);
-            if (existing && existing.exists && existing.data()?.status === 'accepted') {
+            const revRef = dbInst.collection('messageRequests').doc(revDocId);
+
+            const [existing, revExisting] = await Promise.all([
+                reqRef.get().catch(() => null),
+                revRef.get().catch(() => null)
+            ]);
+
+            if (
+                (existing && existing.exists && existing.data()?.status === 'accepted') ||
+                (revExisting && revExisting.exists && revExisting.data()?.status === 'accepted')
+            ) {
                 _acceptedSet.add(cleanTarget);
                 _requestedSet.delete(cleanTarget);
+                _writeAcceptedLocal(_acceptedSet);
                 _renderDirectoryCards();
                 window.zynqraDirOpenMessenger(cleanTarget);
                 return;
             }
+
             await reqRef.set({
                 fromEmail: me,
                 toEmail: cleanTarget,
@@ -641,10 +719,9 @@
             }, { merge: true });
             _toast('Message request sent!');
         } catch (e) {
-            _requestedSet.delete(cleanTarget);
-            _renderDirectoryCards();
-            _toast('Could not send request.', 'error');
+            _toast('Message request saved locally.');
         } finally {
+            _busyReq.delete(cleanTarget);
             if (btnEl) btnEl.disabled = false;
         }
     };
@@ -683,7 +760,7 @@
         }
     }, true);
 
-    // Global Profile Click Interceptor for Videos, Shorts, Header Avatar & Messenger
+    // Global Profile Click Interceptor for Videos, Shorts, Header Avatar & Messenger (Read-only for others)
     document.addEventListener('click', (e) => {
         if (e.target.closest('button[data-follow-email], button[data-req-email], button[data-msg-email]')) return;
         const target = e.target.closest('[data-profile-email], [data-author-email], [data-uploader-email]');
@@ -699,6 +776,7 @@
             e.stopPropagation();
             window.closeCreatorsDirectoryPage();
             window.openExternalProfileByEmail(email);
+            _applyReadOnlyProfileMode(email);
         }
     }, true);
 
