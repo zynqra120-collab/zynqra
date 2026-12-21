@@ -12,6 +12,9 @@
     let _activeFilter = 'all';
     let _searchQuery = '';
     let _dirUnsub = null;
+    let _outReqUnsub = null;
+    let _inReqUnsub = null;
+    let _followersUnsub = null;
 
     function _norm(email) {
         return String(email || '').toLowerCase().trim();
@@ -73,6 +76,38 @@
         } catch (e) {}
     }
 
+    function _emitFollowerSync(email, followersCount, followingCount) {
+        const cleanEmail = _norm(email);
+        if (!cleanEmail) return;
+        try {
+            localStorage.setItem(`zynqra_followers_${cleanEmail}`, String(Math.max(0, Number(followersCount || 0))));
+            if (typeof followingCount === 'number') {
+                localStorage.setItem(`zynqra_following_${cleanEmail}`, String(Math.max(0, followingCount)));
+            }
+            window.dispatchEvent(new CustomEvent('zynqra:follower-count-updated', {
+                detail: {
+                    email: cleanEmail,
+                    followersCount: Math.max(0, Number(followersCount || 0)),
+                    followingCount: typeof followingCount === 'number' ? Math.max(0, followingCount) : undefined
+                }
+            }));
+        } catch (e) {}
+    }
+
+    function _updateCachedFollowerCount(email, delta) {
+        const cleanEmail = _norm(email);
+        if (!cleanEmail) return null;
+        let updatedCount = 0;
+        _creatorsCache = _creatorsCache.map(u => {
+            if (_norm(u.email) !== cleanEmail) return u;
+            updatedCount = Math.max(0, Number(u.followersCount || 0) + delta);
+            return { ...u, followersCount: updatedCount };
+        });
+        _writeSessionCache(_creatorsCache);
+        _emitFollowerSync(cleanEmail, updatedCount);
+        return updatedCount;
+    }
+
     function _mergeFallbackCreators(baseMap) {
         const vids = Array.isArray(window.globalAllVideos) ? window.globalAllVideos : [];
         const posts = Array.isArray(window.globalAllPosts) ? window.globalAllPosts : [];
@@ -128,6 +163,59 @@
         ));
     }
 
+    function _bindRequestListeners() {
+        const dbInst = _getDb();
+        const me = _myEmail();
+        if (_outReqUnsub) { try { _outReqUnsub(); } catch (e) {} _outReqUnsub = null; }
+        if (_inReqUnsub) { try { _inReqUnsub(); } catch (e) {} _inReqUnsub = null; }
+        if (_followersUnsub) { try { _followersUnsub(); } catch (e) {} _followersUnsub = null; }
+        if (!dbInst || !me) return;
+
+        const applySnapshot = () => {
+            _renderDirectoryCards();
+        };
+
+        _outReqUnsub = dbInst.collection('messageRequests').where('fromEmail', '==', me).onSnapshot((snap) => {
+            const nextReq = new Set();
+            const nextAcc = new Set(_acceptedSet);
+            snap.forEach(d => {
+                const r = d.data() || {};
+                const peer = _norm(r.toEmail);
+                if (!peer) return;
+                if (r.status === 'accepted') {
+                    nextAcc.add(peer);
+                    nextReq.delete(peer);
+                } else if (r.status === 'pending') {
+                    nextReq.add(peer);
+                }
+            });
+            _requestedSet = nextReq;
+            _acceptedSet = nextAcc;
+            applySnapshot();
+        }, () => {});
+
+        _inReqUnsub = dbInst.collection('messageRequests').where('toEmail', '==', me).onSnapshot((snap) => {
+            snap.forEach(d => {
+                const r = d.data() || {};
+                const peer = _norm(r.fromEmail);
+                if (!peer) return;
+                if (r.status === 'accepted') {
+                    _acceptedSet.add(peer);
+                    _requestedSet.delete(peer);
+                }
+            });
+            applySnapshot();
+        }, () => {});
+
+        _followersUnsub = dbInst.collection('users').doc(me).collection('followers').onSnapshot((snap) => {
+            const nextFollowers = new Set();
+            snap.forEach(d => nextFollowers.add(_norm(d.id)));
+            _followerOfMeSet = nextFollowers;
+            _emitFollowerSync(me, snap.size || 0);
+            applySnapshot();
+        }, () => {});
+    }
+
     async function _syncSocialSets() {
         const dbInst = _getDb();
         const me = _myEmail();
@@ -145,6 +233,7 @@
             ]);
             if (followersOfMeSnap) {
                 followersOfMeSnap.forEach(d => _followerOfMeSet.add(_norm(d.id)));
+                _emitFollowerSync(me, followersOfMeSnap.size || 0);
             }
             if (outReqSnap) {
                 outReqSnap.forEach(d => {
@@ -254,7 +343,7 @@
 
             return `
                 <div class="bg-[#121824] border border-white/10 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-cyan-400/40 transition">
-                    <div class="flex items-center gap-3 cursor-pointer" onclick="event.stopPropagation(); window.closeCreatorsDirectoryPage(); window.openExternalProfileByEmail('${u.email}')">
+                    <div class="flex items-center gap-3 cursor-pointer" data-profile-email="${u.email}" onclick="event.stopPropagation(); window.closeCreatorsDirectoryPage(); window.openExternalProfileByEmail('${u.email}')">
                         <img src="${_safeImg(u.avatar, u.name)}" alt="${_safeText(u.name)}" loading="lazy" class="w-12 h-12 rounded-full object-cover border border-emerald-400/60 shrink-0">
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-1.5">
@@ -361,6 +450,7 @@
     async function loadCreatorsDirectory(forceRefresh = false) {
         _hideDuplicateLegacyCreatorBoxes();
         _renderDirectoryShell();
+        _bindRequestListeners();
 
         const cached = !forceRefresh ? _readSessionCache() : null;
         const map = new Map();
@@ -386,16 +476,18 @@
                 const email = _norm(d.email || doc.id);
                 if (!email || !email.includes('@')) return;
                 const name = d.name || email.split('@')[0];
+                const followersCount = Number(d.followersCount ?? d.subs ?? 0);
                 liveMap.set(email, {
                     email,
                     name,
                     handle: d.handle || '@' + email.split('@')[0],
                     avatar: _safeImg(d.avatar, name),
                     bio: d.bio || '',
-                    followersCount: Number(d.followersCount ?? d.subs ?? 0),
+                    followersCount,
                     totalViews: Number(d.totalViews || 0),
                     verified: Boolean(d.verified)
                 });
+                _emitFollowerSync(email, followersCount, Number(d.followingCount || 0));
             });
             _mergeFallbackCreators(liveMap);
             _creatorsCache = Array.from(liveMap.values());
@@ -415,45 +507,62 @@
         if (!cleanTarget || me === cleanTarget) return;
 
         const wasFollowing = _followingSet.has(cleanTarget);
+        const delta = wasFollowing ? -1 : 1;
         if (wasFollowing) _followingSet.delete(cleanTarget);
         else _followingSet.add(cleanTarget);
+        _updateCachedFollowerCount(cleanTarget, delta);
         _renderDirectoryCards();
 
         try {
-            if (typeof window.toggleFollowUser === 'function') {
-                await window.toggleFollowUser(cleanTarget, btnEl);
+            const dbInst = _getDb();
+            if (!dbInst) return;
+            const followerRef = dbInst.collection('users').doc(cleanTarget).collection('followers').doc(me);
+            const targetRef = dbInst.collection('users').doc(cleanTarget);
+            const meRef = dbInst.collection('users').doc(me);
+            const snap = await followerRef.get();
+
+            if (snap.exists) {
+                await followerRef.delete();
+                await targetRef.set({
+                    followersCount: firebase.firestore.FieldValue.increment(-1),
+                    subs: firebase.firestore.FieldValue.increment(-1)
+                }, { merge: true });
+                await meRef.set({
+                    followingCount: firebase.firestore.FieldValue.increment(-1)
+                }, { merge: true }).catch(() => {});
+                _toast('Unfollowed channel.');
             } else {
-                const dbInst = _getDb();
-                if (!dbInst) return;
-                const followerRef = dbInst.collection('users').doc(cleanTarget).collection('followers').doc(me);
-                const targetRef = dbInst.collection('users').doc(cleanTarget);
-                const snap = await followerRef.get();
-                if (snap.exists) {
-                    await followerRef.delete();
-                    await targetRef.set({
-                        followersCount: firebase.firestore.FieldValue.increment(-1),
-                        subs: firebase.firestore.FieldValue.increment(-1)
-                    }, { merge: true });
-                    _toast('Unfollowed channel.');
-                } else {
-                    await followerRef.set({
-                        email: me,
-                        name: window.currentUser?.name || me.split('@')[0],
-                        avatar: _safeImg(window.currentUser?.avatar, me),
-                        followedAt: firebase.firestore.FieldValue.serverTimestamp()
-                    });
-                    await targetRef.set({
-                        followersCount: firebase.firestore.FieldValue.increment(1),
-                        subs: firebase.firestore.FieldValue.increment(1)
-                    }, { merge: true });
-                    _toast('Following channel!');
-                }
+                await followerRef.set({
+                    email: me,
+                    name: window.currentUser?.name || me.split('@')[0],
+                    avatar: _safeImg(window.currentUser?.avatar, me),
+                    followedAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                await targetRef.set({
+                    followersCount: firebase.firestore.FieldValue.increment(1),
+                    subs: firebase.firestore.FieldValue.increment(1)
+                }, { merge: true });
+                await meRef.set({
+                    followingCount: firebase.firestore.FieldValue.increment(1)
+                }, { merge: true }).catch(() => {});
+                _toast('Following channel!');
             }
+
+            if (window.currentUser && _norm(window.currentUser.email) === me) {
+                window.currentUser.followingCount = Math.max(0, Number(window.currentUser.followingCount || 0) + delta);
+            }
+            if (window.currentUser && _norm(window.currentUser.email) === cleanTarget) {
+                const nextOwn = Math.max(0, Number(window.currentUser.followersCount || 0) + delta);
+                window.currentUser.followersCount = nextOwn;
+                window.currentUser.subs = nextOwn;
+            }
+
             await _syncSocialSets();
             _renderDirectoryCards();
         } catch (e) {
             if (wasFollowing) _followingSet.add(cleanTarget);
             else _followingSet.delete(cleanTarget);
+            _updateCachedFollowerCount(cleanTarget, -delta);
             _renderDirectoryCards();
             _toast('Follow action failed.', 'error');
         }
@@ -468,27 +577,30 @@
         }
         if (!cleanTarget || me === cleanTarget) return;
 
+        if (_acceptedSet.has(cleanTarget)) {
+            window.zynqraDirOpenMessenger(cleanTarget);
+            return;
+        }
+
         _requestedSet.add(cleanTarget);
         if (btnEl) {
             btnEl.innerHTML = '<i class="fa-solid fa-paper-plane mr-1"></i>Requested';
         }
 
         try {
-            if (typeof window.sendMessageRequestFromProfile === 'function') {
-                await window.sendMessageRequestFromProfile(cleanTarget);
-            } else {
-                const dbInst = _getDb();
-                if (!dbInst) return;
-                await dbInst.collection('messageRequests').doc(`${me}_${cleanTarget}`).set({
-                    fromEmail: me,
-                    toEmail: cleanTarget,
-                    fromName: window.currentUser?.name || me.split('@')[0],
-                    status: 'pending',
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                }, { merge: true });
-                _toast('Message request sent!');
-            }
+            const dbInst = _getDb();
+            if (!dbInst) return;
+            await dbInst.collection('messageRequests').doc(`${me}_${cleanTarget}`).set({
+                fromEmail: me,
+                toEmail: cleanTarget,
+                fromName: window.currentUser?.name || me.split('@')[0],
+                status: 'pending',
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true });
+            _toast('Message request sent!');
         } catch (e) {
+            _requestedSet.delete(cleanTarget);
+            _renderDirectoryCards();
             _toast('Could not send request.', 'error');
         }
     };
@@ -498,7 +610,6 @@
         window.closeCreatorsDirectoryPage();
         if (typeof window.openDirectChatFromProfile === 'function') {
             window.openDirectChatFromProfile(cleanTarget, name || cleanTarget.split('@')[0], avatar || '');
-            return;
         }
         if (typeof switchPage === 'function') {
             switchPage('messenger');
