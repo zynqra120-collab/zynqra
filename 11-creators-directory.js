@@ -8,6 +8,7 @@
     const FOLLOWING_STORAGE_KEY = 'zynqra_following_map_v1';
     const REQUESTED_STORAGE_KEY = 'zynqra_requested_map_v1';
     const BLOCKED_STORAGE_KEY = 'zynqra_blocked_requests_v1';
+    const PENDING_INBOX_STORAGE_KEY = 'zynqra_pending_requests_inbox_v1';
 
     let _creatorsCache = [];
     let _followingSet = new Set();
@@ -15,6 +16,7 @@
     let _requestedSet = new Set();
     let _acceptedSet = new Set();
     let _blockedSet = new Set();
+    let _incomingRequestsMap = new Map();
     let _activeFilter = 'all';
     let _searchQuery = '';
     let _dirUnsub = null;
@@ -26,7 +28,6 @@
     let _busyReq = new Set();
     let _activeExtEmail = '';
     let _profileObserver = null;
-    let _autoBoundEmail = '';
 
     function _norm(email) {
         return String(email || '').toLowerCase().trim();
@@ -96,6 +97,36 @@
         } catch (e) {}
     }
 
+    function _readInboxMap(targetEmail) {
+        try {
+            const who = _norm(targetEmail || _myEmail());
+            if (!who) return new Map();
+            const raw = JSON.parse(localStorage.getItem(PENDING_INBOX_STORAGE_KEY) || '{}');
+            const list = Array.isArray(raw?.[who]) ? raw[who] : [];
+            const map = new Map();
+            list.forEach(item => {
+                const from = _norm(item?.fromEmail);
+                if (from) map.set(from, item);
+            });
+            return map;
+        } catch (e) {
+            return new Map();
+        }
+    }
+
+    function _writeInboxMap(targetEmail, mapObj) {
+        try {
+            const who = _norm(targetEmail || _myEmail());
+            if (!who) return;
+            const raw = JSON.parse(localStorage.getItem(PENDING_INBOX_STORAGE_KEY) || '{}');
+            raw[who] = Array.from(mapObj.values());
+            localStorage.setItem(PENDING_INBOX_STORAGE_KEY, JSON.stringify(raw));
+            window.dispatchEvent(new CustomEvent('zynqra:message-requests-updated', {
+                detail: { email: who, requests: raw[who] }
+            }));
+        } catch (e) {}
+    }
+
     function _readAcceptedLocal() {
         return _readLocalSet(ACCEPTED_STORAGE_KEY);
     }
@@ -147,13 +178,9 @@
                 profSec.querySelectorAll('*').forEach(node => {
                     if (node.children.length === 0) {
                         const t = (node.textContent || '').trim();
-                        if (/^\d[\d,.\s]*\s*Followers$/i.test(t)) {
-                            const nextTxt = `${_fmtNum(safeFollowers)} Followers`;
-                            if (node.textContent !== nextTxt) node.textContent = nextTxt;
-                        }
+                        if (/^\d[\d,.\s]*\s*Followers$/i.test(t)) node.textContent = `${_fmtNum(safeFollowers)} Followers`;
                         if (typeof safeFollowing === 'number' && /^\d[\d,.\s]*\s*Following$/i.test(t)) {
-                            const nextTxt = `${_fmtNum(safeFollowing)} Following`;
-                            if (node.textContent !== nextTxt) node.textContent = nextTxt;
+                            node.textContent = `${_fmtNum(safeFollowing)} Following`;
                         }
                     }
                 });
@@ -164,13 +191,15 @@
     function _installProfileObserver() {
         if (_profileObserver) return;
         const target = document.getElementById('page-profile') || document.body;
-        if (!target || typeof MutationObserver === 'undefined') return;
+        if (!target) return;
         _profileObserver = new MutationObserver(() => {
             const me = _myEmail();
             if (!me) return;
-            const f = Number(localStorage.getItem(`zynqra_followers_${me}`) || _followerOfMeSet.size || 0);
-            const fg = Number(localStorage.getItem(`zynqra_following_${me}`) || _followingSet.size || 0);
-            _syncFollowerDomEverywhere(me, f, fg);
+            const f = Number(localStorage.getItem(`zynqra_followers_${me}`) || 0);
+            const fg = Number(localStorage.getItem(`zynqra_following_${me}`) || 0);
+            if (f > 0 || fg > 0) {
+                _syncFollowerDomEverywhere(me, f, fg);
+            }
         });
         _profileObserver.observe(target, { childList: true, subtree: true });
     }
@@ -231,14 +260,20 @@
     async function _recountAndSyncUserStats(email) {
         const clean = _norm(email);
         const dbInst = _getDb();
-        if (!clean || !dbInst) return;
+        if (!clean) return;
+        const localF = Number(localStorage.getItem(`zynqra_followers_${clean}`) || 0);
+        const localFg = Number(localStorage.getItem(`zynqra_following_${clean}`) || 0);
+        if (!dbInst) {
+            _emitFollowerSync(clean, localF, localFg);
+            return;
+        }
         try {
             const [fSnap, fgSnap] = await Promise.all([
                 dbInst.collection('users').doc(clean).collection('followers').get().catch(() => null),
                 dbInst.collection('users').doc(clean).collection('following').get().catch(() => null)
             ]);
-            const fCount = fSnap ? fSnap.size : Number(localStorage.getItem(`zynqra_followers_${clean}`) || 0);
-            const fgCount = fgSnap ? fgSnap.size : Number(localStorage.getItem(`zynqra_following_${clean}`) || 0);
+            const fCount = fSnap ? fSnap.size : localF;
+            const fgCount = fgSnap ? fgSnap.size : localFg;
             await dbInst.collection('users').doc(clean).set({
                 followersCount: fCount,
                 subs: fCount,
@@ -250,7 +285,9 @@
             });
             _writeSessionCache(_creatorsCache);
             _emitFollowerSync(clean, fCount, fgCount);
-        } catch (e) {}
+        } catch (e) {
+            _emitFollowerSync(clean, localF, localFg);
+        }
     }
 
     function _mergeFallbackCreators(baseMap) {
@@ -430,6 +467,56 @@
         }
     }
 
+    function _renderPendingRequestsIntoSettingsDom() {
+        const me = _myEmail();
+        if (!me) return;
+        const inboxMap = _incomingRequestsMap.size ? _incomingRequestsMap : _readInboxMap(me);
+        const pendingList = Array.from(inboxMap.values()).filter(r => r && r.status === 'pending');
+
+        const candidates = Array.from(document.querySelectorAll('section, div')).filter(el => {
+            const t = (el.textContent || '');
+            return /PENDING MESSAGE REQUESTS/i.test(t) && el.children.length <= 4;
+        });
+
+        candidates.forEach(box => {
+            let listHost = box.querySelector('[data-zynqra-pending-list]');
+            if (!listHost) {
+                listHost = document.createElement('div');
+                listHost.setAttribute('data-zynqra-pending-list', '1');
+                listHost.className = 'space-y-2.5 mt-3';
+                const emptyHint = Array.from(box.children).find(c => /পেন্ডিং মেসেজ রিকোয়েস্ট নেই|no pending/i.test(c.textContent || ''));
+                if (emptyHint) emptyHint.replaceWith(listHost);
+                else box.appendChild(listHost);
+            }
+            if (!pendingList.length) {
+                listHost.innerHTML = `<div class="rounded-xl bg-white/5 border border-white/10 p-4 text-center text-xs text-gray-400">কোনো পেন্ডিং মেসেজ রিকোয়েস্ট নেই।</div>`;
+                return;
+            }
+            listHost.innerHTML = pendingList.map(r => {
+                const from = _norm(r.fromEmail);
+                const reqId = _safeText(r.id || `${from}_${me}`);
+                const name = _safeText(r.fromName || from.split('@')[0]);
+                const avatar = _safeImg(r.fromAvatar, name);
+                return `
+                    <div class="flex items-center justify-between gap-3 rounded-xl bg-[#121824] border border-white/10 p-3">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <img src="${avatar}" class="w-10 h-10 rounded-full object-cover shrink-0">
+                            <div class="min-w-0">
+                                <p class="text-xs font-bold text-white truncate">${name}</p>
+                                <p class="text-[11px] text-gray-400 truncate">${_safeText(from)}</p>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="window.zynqraAcceptMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer">Accept</button>
+                            <button type="button" onclick="window.zynqraDeleteMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-white/10 text-gray-200 text-[11px] font-bold cursor-pointer">Delete</button>
+                            <button type="button" onclick="window.zynqraBlockMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-red-500/20 text-red-300 text-[11px] font-bold cursor-pointer">Block</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        });
+    }
+
     window.closeExternalProfileOverlay = function () {
         const el = document.getElementById('zynqraExtProfileOverlay');
         if (el) el.classList.add('hidden');
@@ -508,6 +595,12 @@
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
+            const inbox = _readInboxMap(me);
+            if (inbox.has(cleanPeer)) {
+                inbox.set(cleanPeer, { ...inbox.get(cleanPeer), status: 'accepted' });
+                _incomingRequestsMap = inbox;
+                _writeInboxMap(me, inbox);
+            }
         }
         if (dbInst) {
             const targetId = reqId || (cleanPeer && me ? `${cleanPeer}_${me}` : '');
@@ -521,7 +614,6 @@
                 await dbInst.collection('messageRequests').doc(`${me}_${cleanPeer}`).set({
                     fromEmail: me,
                     toEmail: cleanPeer,
-                    receiverEmail: cleanPeer,
                     status: 'accepted',
                     acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
                 }, { merge: true }).catch(() => {});
@@ -529,6 +621,7 @@
         }
         _toast('Message request accepted! Messenger is now available.');
         _renderDirectoryCards();
+        _renderPendingRequestsIntoSettingsDom();
         if (_activeExtEmail === cleanPeer) {
             _renderChannelStyleExternalProfile(cleanPeer, _getCreatorRecord(cleanPeer), []);
         }
@@ -543,6 +636,10 @@
             _acceptedSet.delete(cleanPeer);
             _writeRequestedLocal();
             _writeAcceptedLocal(_acceptedSet);
+            const inbox = _readInboxMap(me);
+            inbox.delete(cleanPeer);
+            _incomingRequestsMap = inbox;
+            _writeInboxMap(me, inbox);
         }
         if (dbInst) {
             const ids = [reqId, me && cleanPeer ? `${cleanPeer}_${me}` : '', me && cleanPeer ? `${me}_${cleanPeer}` : ''].filter(Boolean);
@@ -550,6 +647,7 @@
         }
         _toast('Message request deleted.');
         _renderDirectoryCards();
+        _renderPendingRequestsIntoSettingsDom();
         if (_activeExtEmail === cleanPeer) {
             _renderChannelStyleExternalProfile(cleanPeer, _getCreatorRecord(cleanPeer), []);
         }
@@ -566,6 +664,12 @@
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
+            const inbox = _readInboxMap(me);
+            if (inbox.has(cleanPeer)) {
+                inbox.set(cleanPeer, { ...inbox.get(cleanPeer), status: 'blocked' });
+                _incomingRequestsMap = inbox;
+                _writeInboxMap(me, inbox);
+            }
         }
         if (dbInst) {
             const targetId = reqId || (cleanPeer && me ? `${cleanPeer}_${me}` : '');
@@ -579,6 +683,7 @@
         }
         _toast('User blocked from messaging.', 'error');
         _renderDirectoryCards();
+        _renderPendingRequestsIntoSettingsDom();
         if (_activeExtEmail === cleanPeer) {
             _renderChannelStyleExternalProfile(cleanPeer, _getCreatorRecord(cleanPeer), []);
         }
@@ -600,9 +705,12 @@
         _followingSet = _readLocalSet(FOLLOWING_STORAGE_KEY);
         _requestedSet = _readLocalSet(REQUESTED_STORAGE_KEY);
         _blockedSet = _readLocalSet(BLOCKED_STORAGE_KEY);
+        _incomingRequestsMap = _readInboxMap(me);
+
+        _installProfileObserver();
+        _renderPendingRequestsIntoSettingsDom();
 
         if (!dbInst || !me) return;
-        _autoBoundEmail = me;
 
         const applySnapshot = () => {
             _writeAcceptedLocal(_acceptedSet);
@@ -610,6 +718,7 @@
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
             _writeLocalSet(FOLLOWING_STORAGE_KEY, _followingSet);
             _renderDirectoryCards();
+            _renderPendingRequestsIntoSettingsDom();
             if (_activeExtEmail) {
                 _renderChannelStyleExternalProfile(_activeExtEmail, _getCreatorRecord(_activeExtEmail), []);
             }
@@ -621,7 +730,7 @@
             const nextBlk = new Set(_blockedSet);
             snap.forEach(d => {
                 const r = d.data() || {};
-                const peer = _norm(r.toEmail || r.receiverEmail);
+                const peer = _norm(r.toEmail);
                 if (!peer) return;
                 if (r.status === 'accepted') {
                     nextAcc.add(peer);
@@ -644,10 +753,12 @@
         _inReqUnsub = dbInst.collection('messageRequests').where('toEmail', '==', me).onSnapshot((snap) => {
             const nextAcc = new Set(_acceptedSet);
             const nextBlk = new Set(_blockedSet);
+            const nextInbox = new Map(_readInboxMap(me));
             snap.forEach(d => {
                 const r = d.data() || {};
-                const peer = _norm(r.fromEmail || r.senderEmail);
+                const peer = _norm(r.fromEmail);
                 if (!peer) return;
+                nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
                 if (r.status === 'accepted') {
                     nextAcc.add(peer);
                     nextBlk.delete(peer);
@@ -657,6 +768,8 @@
                     nextAcc.delete(peer);
                 }
             });
+            _incomingRequestsMap = nextInbox;
+            _writeInboxMap(me, nextInbox);
             _acceptedSet = nextAcc;
             _blockedSet = nextBlk;
             applySnapshot();
@@ -688,6 +801,7 @@
         _requestedSet = _readLocalSet(REQUESTED_STORAGE_KEY);
         _acceptedSet = _readAcceptedLocal();
         _blockedSet = _readLocalSet(BLOCKED_STORAGE_KEY);
+        _incomingRequestsMap = _readInboxMap(me);
         _followerOfMeSet = new Set();
         if (!dbInst || !me) return;
 
@@ -698,7 +812,7 @@
                 dbInst.collection('messageRequests').where('fromEmail', '==', me).get().catch(() => null),
                 dbInst.collection('messageRequests').where('toEmail', '==', me).get().catch(() => null)
             ]);
-            const fCount = followersOfMeSnap ? followersOfMeSnap.size : 0;
+            const fCount = followersOfMeSnap ? followersOfMeSnap.size : Number(localStorage.getItem(`zynqra_followers_${me}`) || 0);
             if (followersOfMeSnap) {
                 followersOfMeSnap.forEach(d => _followerOfMeSet.add(_norm(d.id)));
             }
@@ -717,7 +831,7 @@
                 const cloudReq = new Set();
                 outReqSnap.forEach(d => {
                     const r = d.data() || {};
-                    const peer = _norm(r.toEmail || r.receiverEmail);
+                    const peer = _norm(r.toEmail);
                     if (!peer) return;
                     if (r.status === 'accepted') _acceptedSet.add(peer);
                     else if (r.status === 'blocked') _blockedSet.add(peer);
@@ -726,18 +840,23 @@
                 _requestedSet = cloudReq;
             }
             if (inReqSnap) {
+                const nextInbox = new Map(_incomingRequestsMap);
                 inReqSnap.forEach(d => {
                     const r = d.data() || {};
-                    const peer = _norm(r.fromEmail || r.senderEmail);
+                    const peer = _norm(r.fromEmail);
                     if (!peer) return;
+                    nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
                     if (r.status === 'accepted') _acceptedSet.add(peer);
                     else if (r.status === 'blocked') _blockedSet.add(peer);
                 });
+                _incomingRequestsMap = nextInbox;
+                _writeInboxMap(me, nextInbox);
             }
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
             _writeLocalSet(FOLLOWING_STORAGE_KEY, _followingSet);
+            _renderPendingRequestsIntoSettingsDom();
         } catch (e) {}
     }
 
@@ -1066,7 +1185,22 @@
         if (alreadyRequested) _requestedSet.delete(cleanTarget);
         else _requestedSet.add(cleanTarget);
         _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
+
+        const reqPayload = {
+            id: `${me}_${cleanTarget}`,
+            fromEmail: me,
+            toEmail: cleanTarget,
+            fromName: window.currentUser?.name || me.split('@')[0],
+            fromAvatar: _safeImg(window.currentUser?.avatar, me),
+            status: 'pending'
+        };
+        const targetInbox = _readInboxMap(cleanTarget);
+        if (alreadyRequested) targetInbox.delete(me);
+        else targetInbox.set(me, reqPayload);
+        _writeInboxMap(cleanTarget, targetInbox);
+
         _renderDirectoryCards();
+        _renderPendingRequestsIntoSettingsDom();
         if (_activeExtEmail === cleanTarget) {
             _renderChannelStyleExternalProfile(cleanTarget, _getCreatorRecord(cleanTarget), []);
         }
@@ -1109,20 +1243,14 @@
                 return;
             }
 
-            const reqPayload = {
+            await reqRef.set({
                 fromEmail: me,
-                senderEmail: me,
                 toEmail: cleanTarget,
-                receiverEmail: cleanTarget,
                 fromName: window.currentUser?.name || me.split('@')[0],
                 fromAvatar: _safeImg(window.currentUser?.avatar, me),
                 status: 'pending',
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            };
-            await Promise.all([
-                reqRef.set(reqPayload, { merge: true }).catch(() => {}),
-                dbInst.collection('users').doc(cleanTarget).collection('messageRequests').doc(docId).set(reqPayload, { merge: true }).catch(() => {})
-            ]);
+            }, { merge: true }).catch(() => {});
             _toast('Message request sent! Accept in Messenger settings to unlock chat.');
         } catch (e) {
             _toast(alreadyRequested ? 'Request cancelled.' : 'Message request sent!');
@@ -1130,6 +1258,7 @@
             _busyReq.delete(cleanTarget);
             if (btnEl) btnEl.disabled = false;
             _renderDirectoryCards();
+            _renderPendingRequestsIntoSettingsDom();
             if (_activeExtEmail === cleanTarget) {
                 _renderChannelStyleExternalProfile(cleanTarget, _getCreatorRecord(cleanTarget), []);
             }
@@ -1285,14 +1414,17 @@
         if (navItem && !navItem.closest('#zynqraCreatorsOverlay') && !navItem.closest('#zynqraExtProfileOverlay')) {
             window.closeCreatorsDirectoryPage();
             window.closeExternalProfileOverlay();
-            const me = _myEmail();
-            if (me) {
-                setTimeout(() => {
-                    const f = Number(localStorage.getItem(`zynqra_followers_${me}`) || _followerOfMeSet.size || 0);
-                    const fg = Number(localStorage.getItem(`zynqra_following_${me}`) || _followingSet.size || 0);
-                    _syncFollowerDomEverywhere(me, f, fg);
-                }, 120);
-            }
+            setTimeout(() => {
+                _renderPendingRequestsIntoSettingsDom();
+                const me = _myEmail();
+                if (me) {
+                    _syncFollowerDomEverywhere(
+                        me,
+                        Number(localStorage.getItem(`zynqra_followers_${me}`) || 0),
+                        Number(localStorage.getItem(`zynqra_following_${me}`) || 0)
+                    );
+                }
+            }, 80);
         }
     }, true);
 
@@ -1337,20 +1469,9 @@
         _syncFollowerDomEverywhere(detail.email, detail.followersCount, detail.followingCount);
     });
 
-    // Auto-start listeners & profile sync as soon as auth/db is ready
-    const _bootTimer = setInterval(() => {
-        const me = _myEmail();
-        const dbInst = _getDb();
-        if (me && dbInst) {
-            _installProfileObserver();
-            if (_autoBoundEmail !== me) {
-                _bindRequestListeners();
-                _syncSocialSets();
-                _recountAndSyncUserStats(me);
-            }
-            clearInterval(_bootTimer);
-        }
-    }, 1000);
+    window.addEventListener('zynqra:message-requests-updated', () => {
+        _renderPendingRequestsIntoSettingsDom();
+    });
 
     window.loadCreatorsDirectory = loadCreatorsDirectory;
 })();
