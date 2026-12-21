@@ -247,22 +247,6 @@
         };
     }
 
-    function _ensureExternalProfilePage() {
-        let el = document.getElementById('page-external-profile');
-        if (!el) {
-            el = document.createElement('section');
-            el.id = 'page-external-profile';
-            el.className = 'w-full min-h-screen bg-[#0b0f17] text-white';
-            document.body.appendChild(el);
-        }
-        document.querySelectorAll('[id^="page-"]').forEach(p => {
-            if (p !== el) p.classList.add('hidden');
-        });
-        el.classList.remove('hidden');
-        el.style.display = '';
-        return el;
-    }
-
     function _ensureExternalProfileOverlay() {
         let el = document.getElementById('zynqraExtProfileOverlay');
         if (!el) {
@@ -379,27 +363,23 @@
         if (me && me === clean) {
             window.closeExternalProfileOverlay();
             if (typeof switchPage === 'function') switchPage('profile');
-            if (typeof window.loadUserProfile === 'function') window.loadUserProfile();
+            if (typeof loadUserProfile === 'function') loadUserProfile();
             return;
         }
 
-        const extPage = _ensureExternalProfilePage();
-
-        if (typeof _profileChannelOpenExternal === 'function' && !_delegatingToProfileChannel) {
+        const extPage = document.getElementById('page-external-profile');
+        if (extPage && typeof _profileChannelOpenExternal === 'function' && !_delegatingToProfileChannel) {
             _delegatingToProfileChannel = true;
             try {
                 await _profileChannelOpenExternal(clean);
-                const failed = /failed to load channel/i.test(extPage.textContent || '');
-                if (!failed && extPage.children.length > 0) {
-                    window.closeExternalProfileOverlay();
-                    return;
-                }
-            } catch (e) {} finally {
+                const failed = /Failed to load channel/i.test(extPage.textContent || '');
+                if (!failed) return;
+            } catch (e) {}
+            finally {
                 _delegatingToProfileChannel = false;
             }
         }
 
-        extPage.classList.add('hidden');
         const extOverlay = _ensureExternalProfileOverlay();
         extOverlay.classList.remove('hidden');
 
@@ -1004,6 +984,7 @@
             window.closeExternalProfileOverlay();
             window.closeCreatorsDirectoryPage();
             if (typeof switchPage === 'function') switchPage('profile');
+            if (typeof loadUserProfile === 'function') loadUserProfile();
             return;
         }
 
