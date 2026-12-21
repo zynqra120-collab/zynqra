@@ -28,6 +28,7 @@
     let _busyReq = new Set();
     let _activeExtEmail = '';
     let _profileObserver = null;
+    let _rafSyncId = null;
 
     function _norm(email) {
         return String(email || '').toLowerCase().trim();
@@ -162,12 +163,14 @@
 
         document.querySelectorAll(`[data-followers-email="${cleanEmail}"]`).forEach(el => {
             const isProfileCap = /\bFollowers\b/.test(el.textContent || '') && !/\bfollowers\b/.test(el.textContent || '');
-            el.textContent = isProfileCap ? `${_fmtNum(safeFollowers)} Followers` : `${_fmtNum(safeFollowers)} followers`;
+            const nextTxt = isProfileCap ? `${_fmtNum(safeFollowers)} Followers` : `${_fmtNum(safeFollowers)} followers`;
+            if (el.textContent !== nextTxt) el.textContent = nextTxt;
         });
         if (typeof safeFollowing === 'number') {
             document.querySelectorAll(`[data-following-email="${cleanEmail}"]`).forEach(el => {
                 const isProfileCap = /\bFollowing\b/.test(el.textContent || '') && !/\bfollowing\b/.test(el.textContent || '');
-                el.textContent = isProfileCap ? `${_fmtNum(safeFollowing)} Following` : `${_fmtNum(safeFollowing)} following`;
+                const nextTxt = isProfileCap ? `${_fmtNum(safeFollowing)} Following` : `${_fmtNum(safeFollowing)} following`;
+                if (el.textContent !== nextTxt) el.textContent = nextTxt;
             });
         }
 
@@ -175,12 +178,16 @@
         if (me && cleanEmail === me) {
             const profSec = document.getElementById('page-profile');
             if (profSec) {
-                profSec.querySelectorAll('*').forEach(node => {
+                profSec.querySelectorAll('span, p, div, button').forEach(node => {
                     if (node.children.length === 0) {
                         const t = (node.textContent || '').trim();
-                        if (/^\d[\d,.\s]*\s*Followers$/i.test(t)) node.textContent = `${_fmtNum(safeFollowers)} Followers`;
+                        if (/^\d[\d,.\s]*\s*Followers$/i.test(t)) {
+                            const nextTxt = `${_fmtNum(safeFollowers)} Followers`;
+                            if (node.textContent !== nextTxt) node.textContent = nextTxt;
+                        }
                         if (typeof safeFollowing === 'number' && /^\d[\d,.\s]*\s*Following$/i.test(t)) {
-                            node.textContent = `${_fmtNum(safeFollowing)} Following`;
+                            const nextTxt = `${_fmtNum(safeFollowing)} Following`;
+                            if (node.textContent !== nextTxt) node.textContent = nextTxt;
                         }
                     }
                 });
@@ -188,11 +195,10 @@
         }
     }
 
-    function _installProfileObserver() {
-        if (_profileObserver) return;
-        const target = document.getElementById('page-profile') || document.body;
-        if (!target) return;
-        _profileObserver = new MutationObserver(() => {
+    function _scheduleProfileSync() {
+        if (_rafSyncId) return;
+        _rafSyncId = requestAnimationFrame(() => {
+            _rafSyncId = null;
             const me = _myEmail();
             if (!me) return;
             const f = Number(localStorage.getItem(`zynqra_followers_${me}`) || 0);
@@ -200,6 +206,16 @@
             if (f > 0 || fg > 0) {
                 _syncFollowerDomEverywhere(me, f, fg);
             }
+            _renderPendingRequestsIntoSettingsDom();
+        });
+    }
+
+    function _installProfileObserver() {
+        if (_profileObserver) return;
+        const target = document.getElementById('page-profile') || document.body;
+        if (!target) return;
+        _profileObserver = new MutationObserver(() => {
+            _scheduleProfileSync();
         });
         _profileObserver.observe(target, { childList: true, subtree: true });
     }
@@ -1414,17 +1430,7 @@
         if (navItem && !navItem.closest('#zynqraCreatorsOverlay') && !navItem.closest('#zynqraExtProfileOverlay')) {
             window.closeCreatorsDirectoryPage();
             window.closeExternalProfileOverlay();
-            setTimeout(() => {
-                _renderPendingRequestsIntoSettingsDom();
-                const me = _myEmail();
-                if (me) {
-                    _syncFollowerDomEverywhere(
-                        me,
-                        Number(localStorage.getItem(`zynqra_followers_${me}`) || 0),
-                        Number(localStorage.getItem(`zynqra_following_${me}`) || 0)
-                    );
-                }
-            }, 80);
+            _scheduleProfileSync();
         }
     }, true);
 
