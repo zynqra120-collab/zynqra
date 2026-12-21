@@ -76,18 +76,36 @@
         } catch (e) {}
     }
 
+    function _syncFollowerDomEverywhere(email, followersCount, followingCount) {
+        const cleanEmail = _norm(email);
+        if (!cleanEmail) return;
+        const safeFollowers = Math.max(0, Number(followersCount || 0));
+        const safeFollowing = typeof followingCount === 'number' ? Math.max(0, followingCount) : undefined;
+
+        document.querySelectorAll(`[data-followers-email="${cleanEmail}"]`).forEach(el => {
+            el.textContent = `${_fmtNum(safeFollowers)} Followers`;
+        });
+        if (typeof safeFollowing === 'number') {
+            document.querySelectorAll(`[data-following-email="${cleanEmail}"]`).forEach(el => {
+                el.textContent = `${_fmtNum(safeFollowing)} Following`;
+            });
+        }
+    }
+
     function _emitFollowerSync(email, followersCount, followingCount) {
         const cleanEmail = _norm(email);
         if (!cleanEmail) return;
+        const safeFollowers = Math.max(0, Number(followersCount || 0));
         try {
-            localStorage.setItem(`zynqra_followers_${cleanEmail}`, String(Math.max(0, Number(followersCount || 0))));
+            localStorage.setItem(`zynqra_followers_${cleanEmail}`, String(safeFollowers));
             if (typeof followingCount === 'number') {
                 localStorage.setItem(`zynqra_following_${cleanEmail}`, String(Math.max(0, followingCount)));
             }
+            _syncFollowerDomEverywhere(cleanEmail, safeFollowers, followingCount);
             window.dispatchEvent(new CustomEvent('zynqra:follower-count-updated', {
                 detail: {
                     email: cleanEmail,
-                    followersCount: Math.max(0, Number(followersCount || 0)),
+                    followersCount: safeFollowers,
                     followingCount: typeof followingCount === 'number' ? Math.max(0, followingCount) : undefined
                 }
             }));
@@ -98,11 +116,16 @@
         const cleanEmail = _norm(email);
         if (!cleanEmail) return null;
         let updatedCount = 0;
+        let found = false;
         _creatorsCache = _creatorsCache.map(u => {
             if (_norm(u.email) !== cleanEmail) return u;
+            found = true;
             updatedCount = Math.max(0, Number(u.followersCount || 0) + delta);
             return { ...u, followersCount: updatedCount };
         });
+        if (!found) {
+            updatedCount = Math.max(0, Number(localStorage.getItem(`zynqra_followers_${cleanEmail}`) || 0) + delta);
+        }
         _writeSessionCache(_creatorsCache);
         _emitFollowerSync(cleanEmail, updatedCount);
         return updatedCount;
@@ -115,6 +138,7 @@
             const e = _norm(email);
             if (!e || !e.includes('@')) return;
             const existing = baseMap.get(e);
+            const cachedFollowers = Number(localStorage.getItem(`zynqra_followers_${e}`) || 0);
             if (!existing) {
                 baseMap.set(e, {
                     email: e,
@@ -122,7 +146,7 @@
                     handle: '@' + e.split('@')[0],
                     avatar: _safeImg(avatar, name || e.split('@')[0]),
                     bio: bio || 'Zynqra Creator',
-                    followersCount: 0,
+                    followersCount: cachedFollowers,
                     totalViews: 0,
                     verified: false
                 });
@@ -195,15 +219,17 @@
         }, () => {});
 
         _inReqUnsub = dbInst.collection('messageRequests').where('toEmail', '==', me).onSnapshot((snap) => {
+            const nextAcc = new Set(_acceptedSet);
             snap.forEach(d => {
                 const r = d.data() || {};
                 const peer = _norm(r.fromEmail);
                 if (!peer) return;
                 if (r.status === 'accepted') {
-                    _acceptedSet.add(peer);
+                    nextAcc.add(peer);
                     _requestedSet.delete(peer);
                 }
             });
+            _acceptedSet = nextAcc;
             applySnapshot();
         }, () => {});
 
@@ -352,7 +378,7 @@
                                 ${followsMe && !isSelf ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">Follows you</span>' : ''}
                             </div>
                             <p class="text-[11px] text-gray-400 truncate">${_safeText(u.handle || '@' + u.email.split('@')[0])}</p>
-                            <p class="text-[11px] text-cyan-300/90 mt-0.5">${_fmtNum(u.followersCount)} followers • ${_fmtNum(u.totalViews)} views</p>
+                            <p class="text-[11px] text-cyan-300/90 mt-0.5"><span data-followers-email="${u.email}">${_fmtNum(u.followersCount)} followers</span> • ${_fmtNum(u.totalViews)} views</p>
                         </div>
                     </div>
                     ${!isSelf ? `
@@ -506,6 +532,7 @@
         }
         if (!cleanTarget || me === cleanTarget) return;
 
+        if (btnEl) btnEl.disabled = true;
         const wasFollowing = _followingSet.has(cleanTarget);
         const delta = wasFollowing ? -1 : 1;
         if (wasFollowing) _followingSet.delete(cleanTarget);
@@ -550,11 +577,13 @@
 
             if (window.currentUser && _norm(window.currentUser.email) === me) {
                 window.currentUser.followingCount = Math.max(0, Number(window.currentUser.followingCount || 0) + delta);
+                _emitFollowerSync(me, Number(window.currentUser.followersCount || 0), window.currentUser.followingCount);
             }
             if (window.currentUser && _norm(window.currentUser.email) === cleanTarget) {
                 const nextOwn = Math.max(0, Number(window.currentUser.followersCount || 0) + delta);
                 window.currentUser.followersCount = nextOwn;
                 window.currentUser.subs = nextOwn;
+                _emitFollowerSync(cleanTarget, nextOwn);
             }
 
             await _syncSocialSets();
@@ -565,6 +594,8 @@
             _updateCachedFollowerCount(cleanTarget, -delta);
             _renderDirectoryCards();
             _toast('Follow action failed.', 'error');
+        } finally {
+            if (btnEl) btnEl.disabled = false;
         }
     };
 
@@ -582,6 +613,7 @@
             return;
         }
 
+        if (btnEl) btnEl.disabled = true;
         _requestedSet.add(cleanTarget);
         if (btnEl) {
             btnEl.innerHTML = '<i class="fa-solid fa-paper-plane mr-1"></i>Requested';
@@ -590,7 +622,17 @@
         try {
             const dbInst = _getDb();
             if (!dbInst) return;
-            await dbInst.collection('messageRequests').doc(`${me}_${cleanTarget}`).set({
+            const docId = `${me}_${cleanTarget}`;
+            const reqRef = dbInst.collection('messageRequests').doc(docId);
+            const existing = await reqRef.get().catch(() => null);
+            if (existing && existing.exists && existing.data()?.status === 'accepted') {
+                _acceptedSet.add(cleanTarget);
+                _requestedSet.delete(cleanTarget);
+                _renderDirectoryCards();
+                window.zynqraDirOpenMessenger(cleanTarget);
+                return;
+            }
+            await reqRef.set({
                 fromEmail: me,
                 toEmail: cleanTarget,
                 fromName: window.currentUser?.name || me.split('@')[0],
@@ -602,6 +644,8 @@
             _requestedSet.delete(cleanTarget);
             _renderDirectoryCards();
             _toast('Could not send request.', 'error');
+        } finally {
+            if (btnEl) btnEl.disabled = false;
         }
     };
 
@@ -610,6 +654,8 @@
         window.closeCreatorsDirectoryPage();
         if (typeof window.openDirectChatFromProfile === 'function') {
             window.openDirectChatFromProfile(cleanTarget, name || cleanTarget.split('@')[0], avatar || '');
+        } else if (typeof window.openMessengerChatWith === 'function') {
+            window.openMessengerChatWith(cleanTarget);
         }
         if (typeof switchPage === 'function') {
             switchPage('messenger');
@@ -639,6 +685,7 @@
 
     // Global Profile Click Interceptor for Videos, Shorts, Header Avatar & Messenger
     document.addEventListener('click', (e) => {
+        if (e.target.closest('button[data-follow-email], button[data-req-email], button[data-msg-email]')) return;
         const target = e.target.closest('[data-profile-email], [data-author-email], [data-uploader-email]');
         if (!target) return;
         const email = _norm(
@@ -675,6 +722,12 @@
             window.openCreatorsDirectoryPage();
         }
     }, true);
+
+    window.addEventListener('zynqra:follower-count-updated', (e) => {
+        const detail = e?.detail;
+        if (!detail?.email) return;
+        _syncFollowerDomEverywhere(detail.email, detail.followersCount, detail.followingCount);
+    });
 
     window.loadCreatorsDirectory = loadCreatorsDirectory;
 })();
