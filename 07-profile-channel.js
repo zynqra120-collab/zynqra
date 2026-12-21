@@ -27,7 +27,7 @@ function _zynqraResolveEffectiveProfileUser() {
     }
 
     const cleanEmail = _zynqraNormEmail(authUser.email);
-    if (currentUser && _zynqraNormEmail(currentUser.email) === cleanEmail) {
+    if (typeof currentUser !== 'undefined' && currentUser && _zynqraNormEmail(currentUser.email) === cleanEmail) {
         return currentUser;
     }
 
@@ -47,17 +47,24 @@ function _zynqraResolveEffectiveProfileUser() {
         localStorage.getItem(`zynqra_avatar_${cleanEmail}`) || authUser.photoURL || savedAcc?.avatar,
         `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=0f172a&color=00f2fe`
     );
+    const banner = safeUrl(
+        localStorage.getItem(`zynqra_banner_${cleanEmail}`),
+        'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop'
+    );
+    const bio = localStorage.getItem(`zynqra_bio_${cleanEmail}`) || 'Welcome to my Zynqra channel!';
+    const cachedFollowers = Number(localStorage.getItem(`zynqra_followers_${cleanEmail}`) || 0);
+    const cachedFollowing = Number(localStorage.getItem(`zynqra_following_${cleanEmail}`) || 0);
 
     const resolved = {
         name,
         email: cleanEmail,
         avatar,
-        banner: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop',
-        followersCount: 0,
-        subs: 0,
-        followingCount: 0,
+        banner,
+        followersCount: cachedFollowers,
+        subs: cachedFollowers,
+        followingCount: cachedFollowing,
         totalViews: 0,
-        bio: 'Welcome to my Zynqra channel!',
+        bio,
         verified: false,
         channels: []
     };
@@ -85,6 +92,25 @@ function _zynqraIsPremiumActive(userObj) {
     return Number.isFinite(expMs) && expMs > Date.now();
 }
 
+function _zynqraEmitFollowerEvent(email, followersCount, followingCount) {
+    const clean = _zynqraNormEmail(email);
+    if (!clean) return;
+    const fCount = Math.max(0, Number(followersCount || 0));
+    try {
+        localStorage.setItem(`zynqra_followers_${clean}`, String(fCount));
+        if (typeof followingCount === 'number') {
+            localStorage.setItem(`zynqra_following_${clean}`, String(Math.max(0, followingCount)));
+        }
+        window.dispatchEvent(new CustomEvent('zynqra:follower-count-updated', {
+            detail: {
+                email: clean,
+                followersCount: fCount,
+                followingCount: typeof followingCount === 'number' ? Math.max(0, followingCount) : undefined
+            }
+        }));
+    } catch (e) {}
+}
+
 window.triggerGoogleLogin = window.triggerGoogleLogin || async function () {
     try {
         if (typeof window.openZynqraAuthModal === 'function') {
@@ -107,7 +133,7 @@ window.triggerGoogleLogin = window.triggerGoogleLogin || async function () {
 async function verifyAndSyncAuthenticFollowers(email) {
     const cleanEmail = _zynqraNormEmail(email);
     const dbInst = _zynqraGetProfileDb();
-    if (!cleanEmail || !dbInst) return 0;
+    if (!cleanEmail || !dbInst) return Number(localStorage.getItem(`zynqra_followers_${cleanEmail}`) || 0);
     try {
         const snap = await dbInst.collection('users').doc(cleanEmail).collection('followers').get();
         const count = snap.size || 0;
@@ -115,6 +141,7 @@ async function verifyAndSyncAuthenticFollowers(email) {
             followersCount: count,
             subs: count
         }, { merge: true }).catch(() => {});
+        _zynqraEmitFollowerEvent(cleanEmail, count);
         return count;
     } catch (e) {
         return Number(currentUser?.followersCount || currentUser?.subs || 0);
@@ -140,6 +167,119 @@ function renderAdminRestrictionBanner(container, userData) {
         container.prepend(banner);
     }
 }
+
+// =========================================================================
+// EDIT CHANNEL PROFILE (NAME, BIO, BANNER)
+// =========================================================================
+function _zynqraEnsureEditProfileModal() {
+    if (document.getElementById('zynqraEditChannelModal')) return;
+    const modal = document.createElement('div');
+    modal.id = 'zynqraEditChannelModal';
+    modal.className = 'hidden fixed inset-0 z-[10002] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
+    modal.innerHTML = `
+        <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3.5 text-white my-auto">
+            <div class="flex items-center justify-between">
+                <h3 class="font-extrabold text-base text-cyan-300">Edit Channel Profile</h3>
+                <button type="button" onclick="closeEditChannelModal()" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
+            </div>
+            <div>
+                <label class="text-[11px] text-gray-400">Channel Name</label>
+                <input id="editChannelNameInput" type="text" maxlength="80" class="w-full mt-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400">
+            </div>
+            <div>
+                <label class="text-[11px] text-gray-400">Bio</label>
+                <textarea id="editChannelBioInput" rows="3" maxlength="240" class="w-full mt-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400"></textarea>
+            </div>
+            <div>
+                <label class="text-[11px] text-gray-400">Banner Image URL (16:9)</label>
+                <input id="editChannelBannerInput" type="url" placeholder="https://..." class="w-full mt-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400">
+                <label class="mt-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold cursor-pointer">
+                    <i class="fa-solid fa-image text-cyan-300"></i> Upload Banner Image
+                    <input id="editChannelBannerFile" type="file" accept="image/*" class="hidden">
+                </label>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+                <button type="button" onclick="closeEditChannelModal()" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">Cancel</button>
+                <button type="button" id="saveChannelProfileBtn" onclick="saveEditedChannelProfile()" class="px-5 py-2 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">Save Changes</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+
+    const fileInp = document.getElementById('editChannelBannerFile');
+    if (fileInp) {
+        fileInp.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            if (file.size > 1.5 * 1024 * 1024) {
+                if (typeof showToast === 'function') showToast('Banner image must be under 1.5MB or use a URL.', 'error');
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                const urlInp = document.getElementById('editChannelBannerInput');
+                if (urlInp && typeof reader.result === 'string') {
+                    urlInp.value = reader.result;
+                }
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+}
+
+window.openEditChannelModal = function () {
+    const activeUser = _zynqraResolveEffectiveProfileUser();
+    if (!activeUser) {
+        triggerGoogleLogin();
+        return;
+    }
+    _zynqraEnsureEditProfileModal();
+    document.getElementById('editChannelNameInput').value = activeUser.name || '';
+    document.getElementById('editChannelBioInput').value = activeUser.bio || '';
+    document.getElementById('editChannelBannerInput').value = activeUser.banner || '';
+    document.getElementById('zynqraEditChannelModal').classList.remove('hidden');
+};
+
+window.closeEditChannelModal = function () {
+    document.getElementById('zynqraEditChannelModal')?.classList.add('hidden');
+};
+
+window.saveEditedChannelProfile = async function () {
+    const activeUser = _zynqraResolveEffectiveProfileUser();
+    if (!activeUser) return;
+    const cleanEmail = _zynqraNormEmail(activeUser.email);
+    const name = sanitizeHTML((document.getElementById('editChannelNameInput')?.value || '').trim()) || cleanEmail.split('@')[0];
+    const bio = sanitizeHTML((document.getElementById('editChannelBioInput')?.value || '').trim());
+    const rawBanner = (document.getElementById('editChannelBannerInput')?.value || '').trim();
+    const banner = rawBanner.startsWith('data:image/')
+        ? rawBanner
+        : safeUrl(rawBanner, 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop');
+
+    localStorage.setItem(`zynqra_name_${cleanEmail}`, name);
+    localStorage.setItem(`zynqra_bio_${cleanEmail}`, bio);
+    localStorage.setItem(`zynqra_banner_${cleanEmail}`, banner);
+
+    currentUser = { ...activeUser, name, bio, banner };
+    window.currentUser = currentUser;
+
+    const dbInst = _zynqraGetProfileDb();
+    if (dbInst) {
+        const firestoreBanner = banner.startsWith('data:image/') ? (activeUser.banner || '') : banner;
+        await dbInst.collection('users').doc(cleanEmail).set({
+            name,
+            bio,
+            ...(firestoreBanner ? { banner: firestoreBanner } : {}),
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true }).catch(() => {});
+    }
+
+    if (typeof window.syncProfileAvatarEverywhere === 'function') {
+        window.syncProfileAvatarEverywhere(currentUser.avatar, name);
+    }
+    if (typeof showToast === 'function') showToast('Channel profile updated!', 'success');
+    closeEditChannelModal();
+    loadUserProfile();
+};
 
 // =========================================================================
 // PRIVATE COURSES (16:9 BANNER, CREATE/CUSTOMIZE, INVITE LINK & APPROVAL)
@@ -574,12 +714,15 @@ function renderTabbedChannelContent(containerId, targetEmail, isOwnProfile = fal
     const shortVideos = userVideos.filter(v => Boolean(v.isShort));
     const userPosts = postsList.filter(p => _zynqraNormEmail(p.authorEmail) === cleanEmail);
 
+    const activeTabClass = 'px-4 py-1.5 rounded-full bg-cyan-400 text-black text-xs font-extrabold shrink-0 cursor-pointer transition';
+    const idleTabClass = 'px-4 py-1.5 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-xs font-bold shrink-0 cursor-pointer transition';
+
     container.innerHTML = `
-        <div class="yt-channel-tabs-bar flex items-center gap-2 px-4 pt-3 pb-2 border-b border-white/10 overflow-x-auto">
-            <button type="button" class="yt-channel-tab active px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-bold shrink-0 cursor-pointer" data-ch-tab="videos">Videos (${longVideos.length})</button>
-            <button type="button" class="yt-channel-tab px-3.5 py-1.5 rounded-full bg-white/10 text-gray-200 text-xs font-bold shrink-0 cursor-pointer" data-ch-tab="shorts">Shorts (${shortVideos.length})</button>
-            <button type="button" class="yt-channel-tab px-3.5 py-1.5 rounded-full bg-white/10 text-gray-200 text-xs font-bold shrink-0 cursor-pointer" data-ch-tab="posts">Posts (${userPosts.length})</button>
-            <button type="button" class="yt-channel-tab px-3.5 py-1.5 rounded-full bg-white/10 text-cyan-300 text-xs font-bold shrink-0 cursor-pointer" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[11px]"></i>Courses</button>
+        <div class="yt-channel-tabs-bar flex items-center gap-2 px-4 pt-3 pb-2.5 border-b border-white/10 overflow-x-auto bg-[#0b0f17]">
+            <button type="button" class="yt-channel-tab ${activeTabClass}" data-ch-tab="videos">Videos (${longVideos.length})</button>
+            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="shorts">Shorts (${shortVideos.length})</button>
+            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="posts">Posts (${userPosts.length})</button>
+            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[11px] text-cyan-300"></i>Courses</button>
         </div>
         <div id="${escapeAttr(containerId)}_tabPanel" class="p-4"></div>
     `;
@@ -665,11 +808,9 @@ function renderTabbedChannelContent(containerId, targetEmail, isOwnProfile = fal
     container.querySelectorAll('.yt-channel-tab').forEach(tabBtn => {
         tabBtn.onclick = () => {
             container.querySelectorAll('.yt-channel-tab').forEach(b => {
-                b.classList.remove('active', 'bg-white', 'text-black');
-                b.classList.add('bg-white/10', 'text-gray-200');
+                b.className = `yt-channel-tab ${idleTabClass}`;
             });
-            tabBtn.classList.add('active', 'bg-white', 'text-black');
-            tabBtn.classList.remove('bg-white/10', 'text-gray-200');
+            tabBtn.className = `yt-channel-tab ${activeTabClass}`;
             renderTabPanel(tabBtn.getAttribute('data-ch-tab'));
         };
     });
@@ -697,11 +838,11 @@ function loadUserProfile() {
     }
 
     const cleanEmail = _zynqraNormEmail(activeUser.email);
-    const displayName = activeChannelContext?.name || activeUser.name;
-    const displayAvatar = safeUrl(activeChannelContext?.avatar || activeUser.avatar, 'https://picsum.photos/seed/user/120/120');
+    const displayName = (typeof activeChannelContext !== 'undefined' && activeChannelContext?.name) || activeUser.name;
+    const displayAvatar = safeUrl((typeof activeChannelContext !== 'undefined' && activeChannelContext?.avatar) || activeUser.avatar, 'https://picsum.photos/seed/user/120/120');
     const displayBanner = safeUrl(activeUser.banner, 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop');
-    const followersCount = Number(activeUser.followersCount || activeUser.subs || 0);
-    const followingCount = Number(activeUser.followingCount || 0);
+    const followersCount = Number(localStorage.getItem(`zynqra_followers_${cleanEmail}`) ?? activeUser.followersCount ?? activeUser.subs ?? 0);
+    const followingCount = Number(localStorage.getItem(`zynqra_following_${cleanEmail}`) ?? activeUser.followingCount ?? 0);
     const totalViews = Number(activeUser.totalViews || 0);
     const isPrem = _zynqraIsPremiumActive(activeUser);
 
@@ -709,6 +850,9 @@ function loadUserProfile() {
         <div class="w-full pb-24">
             <div class="relative w-full h-36 sm:h-48 bg-dark-800 overflow-hidden">
                 <img src="${escapeAttr(displayBanner)}" class="w-full h-full object-cover">
+                <button type="button" onclick="openEditChannelModal()" class="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 text-white text-xs font-bold border border-white/15 cursor-pointer">
+                    <i class="fa-solid fa-camera mr-1 text-cyan-300"></i> Edit Banner & Info
+                </button>
             </div>
             <div class="px-4 pt-3 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 bg-[#0f0f0f]">
                 <div class="flex items-center space-x-3.5">
@@ -719,16 +863,19 @@ function loadUserProfile() {
                             ${activeUser.verified ? '<i class="fa-solid fa-circle-check text-cyan-400 text-sm"></i>' : ''}
                             ${isPrem ? '<span class="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-[10px]">PRO</span>' : ''}
                         </h2>
-                        <p class="text-gray-400 text-xs">${sanitizeHTML(activeChannelContext?.handle || '@' + cleanEmail.split('@')[0])}</p>
+                        <p class="text-gray-400 text-xs">${sanitizeHTML((typeof activeChannelContext !== 'undefined' && activeChannelContext?.handle) || '@' + cleanEmail.split('@')[0])}</p>
                         <p class="text-gray-300 text-xs mt-1 max-w-md">${sanitizeHTML(activeUser.bio || 'Welcome to my Zynqra channel!')}</p>
                         <div class="flex flex-wrap items-center gap-3 mt-1.5 text-[11px]">
-                            <span class="text-white font-bold">${formatNumber(followersCount)} Followers</span>
-                            <span class="text-gray-300 font-bold">${formatNumber(followingCount)} Following</span>
+                            <span class="text-white font-bold" data-followers-email="${escapeAttr(cleanEmail)}">${formatNumber(followersCount)} Followers</span>
+                            <span class="text-gray-300 font-bold" data-following-email="${escapeAttr(cleanEmail)}">${formatNumber(followingCount)} Following</span>
                             <span class="text-cyan-300 font-bold">${formatNumber(totalViews)} Total Views</span>
                         </div>
                     </div>
                 </div>
                 <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="openEditChannelModal()" class="px-4 py-2 rounded-full bg-white/15 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">
+                        <i class="fa-solid fa-pen mr-1"></i> Edit Profile
+                    </button>
                     <button type="button" onclick="switchPage('upload')" class="px-4 py-2 rounded-full bg-cyan-400 text-black font-bold text-xs cursor-pointer">
                         <i class="fa-solid fa-plus mr-1"></i> Create
                     </button>
@@ -752,6 +899,7 @@ function loadUserProfile() {
 
     const dbInst = _zynqraGetProfileDb();
     if (dbInst) {
+        verifyAndSyncAuthenticFollowers(cleanEmail);
         dbInst.collection('users').doc(cleanEmail).get().then(doc => {
             if (!doc.exists) return;
             const latest = doc.data() || {};
@@ -762,6 +910,24 @@ function loadUserProfile() {
             }
         }).catch(() => {});
     }
+}
+
+async function _zynqraGetRequestStatus(fromEmail, toEmail) {
+    const dbInst = _zynqraGetProfileDb();
+    if (!dbInst || !fromEmail || !toEmail) return 'none';
+    try {
+        const [fwd, rev] = await Promise.all([
+            dbInst.collection('messageRequests').doc(`${fromEmail}_${toEmail}`).get().catch(() => null),
+            dbInst.collection('messageRequests').doc(`${toEmail}_${fromEmail}`).get().catch(() => null)
+        ]);
+        if ((fwd && fwd.exists && fwd.data()?.status === 'accepted') || (rev && rev.exists && rev.data()?.status === 'accepted')) {
+            return 'accepted';
+        }
+        if (fwd && fwd.exists && fwd.data()?.status === 'pending') {
+            return 'pending';
+        }
+    } catch (e) {}
+    return 'none';
 }
 
 async function openExternalProfileByEmail(targetEmail) {
@@ -785,9 +951,20 @@ async function openExternalProfileByEmail(targetEmail) {
         const doc = dbInst ? await dbInst.collection('users').doc(cleanEmail).get() : { exists: false };
         const userData = doc.exists ? doc.data() : { name: cleanEmail.split('@')[0], email: cleanEmail };
         const isFollowing = await checkIfFollowing(cleanEmail);
-        const followersCount = Number(userData.followersCount || userData.subs || 0);
+        const reqStatus = activeUser ? await _zynqraGetRequestStatus(_zynqraNormEmail(activeUser.email), cleanEmail) : 'none';
+        const followersCount = Number(userData.followersCount ?? userData.subs ?? localStorage.getItem(`zynqra_followers_${cleanEmail}`) ?? 0);
         const followingCount = Number(userData.followingCount || 0);
         const totalViews = Number(userData.totalViews || 0);
+        const safeAvatar = safeUrl(userData.avatar, 'https://ui-avatars.com/api/?name=Creator&background=181818&color=00f2fe');
+        const safeName = sanitizeHTML(userData.name || cleanEmail.split('@')[0]);
+
+        const msgActionHtml = reqStatus === 'accepted'
+            ? `<button type="button" onclick="openDirectChatFromProfile('${escapeAttr(cleanEmail)}', '${escapeAttr(userData.name || '')}', '${escapeAttr(safeAvatar)}')" class="px-4 py-2 rounded-full bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">
+                   <i class="fa-solid fa-comment-dots mr-1"></i> Messenger
+               </button>`
+            : `<button type="button" id="extReqBtn" onclick="sendMessageRequestFromProfile('${escapeAttr(cleanEmail)}', this)" class="px-4 py-2 rounded-full ${reqStatus === 'pending' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-400 text-black'} font-bold text-xs cursor-pointer">
+                   <i class="fa-solid fa-paper-plane mr-1"></i> ${reqStatus === 'pending' ? 'Requested' : 'Request'}
+               </button>`;
 
         page.innerHTML = `
             <div class="w-full pb-24">
@@ -799,13 +976,13 @@ async function openExternalProfileByEmail(targetEmail) {
                 </div>
                 <div class="px-4 pt-3 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 bg-[#0f0f0f]">
                     <div class="flex items-center space-x-3.5">
-                        <img src="${escapeAttr(safeUrl(userData.avatar, 'https://ui-avatars.com/api/?name=Creator&background=181818&color=00f2fe'))}" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-white/20 -mt-8 sm:-mt-10 bg-dark-900 shadow-xl">
+                        <img src="${escapeAttr(safeAvatar)}" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-white/20 -mt-8 sm:-mt-10 bg-dark-900 shadow-xl">
                         <div>
-                            <h2 class="text-white font-extrabold text-lg">${sanitizeHTML(userData.name || cleanEmail.split('@')[0])}</h2>
+                            <h2 class="text-white font-extrabold text-lg">${safeName}</h2>
                             <p class="text-gray-400 text-xs">@${sanitizeHTML(cleanEmail.split('@')[0])}</p>
                             <p class="text-gray-300 text-xs mt-1 max-w-md">${sanitizeHTML(userData.bio || '')}</p>
                             <div class="flex flex-wrap items-center gap-3 mt-1.5 text-[11px]">
-                                <span class="text-white font-bold">${formatNumber(followersCount)} Followers</span>
+                                <span class="text-white font-bold" data-followers-email="${escapeAttr(cleanEmail)}">${formatNumber(followersCount)} Followers</span>
                                 <span class="text-gray-300 font-bold">${formatNumber(followingCount)} Following</span>
                                 <span class="text-cyan-300 font-bold">${formatNumber(totalViews)} Total Views</span>
                             </div>
@@ -815,9 +992,7 @@ async function openExternalProfileByEmail(targetEmail) {
                         <button type="button" id="extFollowBtn" onclick="toggleFollowUser('${escapeAttr(cleanEmail)}', this)" class="px-5 py-2 rounded-full ${isFollowing ? 'bg-white/15 text-white' : 'bg-white text-dark-950'} font-bold text-xs cursor-pointer transition">
                             ${isFollowing ? 'Following' : 'Follow'}
                         </button>
-                        <button type="button" onclick="openDirectChatFromProfile('${escapeAttr(cleanEmail)}', '${escapeAttr(userData.name || '')}', '${escapeAttr(safeUrl(userData.avatar, ''))}')" class="px-4 py-2 rounded-full bg-emerald-400 text-black font-bold text-xs cursor-pointer">
-                            <i class="fa-regular fa-message mr-1"></i> Message
-                        </button>
+                        ${msgActionHtml}
                     </div>
                 </div>
                 <div id="externalProfileTabsContainer"></div>
@@ -830,7 +1005,7 @@ async function openExternalProfileByEmail(targetEmail) {
 }
 window.openExternalProfileByEmail = openExternalProfileByEmail;
 
-window.sendMessageRequestFromProfile = async function (targetEmail) {
+window.sendMessageRequestFromProfile = async function (targetEmail, btnEl) {
     const activeUser = _zynqraResolveEffectiveProfileUser();
     const dbInst = _zynqraGetProfileDb();
     if (!activeUser) {
@@ -842,13 +1017,23 @@ window.sendMessageRequestFromProfile = async function (targetEmail) {
     const toEmail = _zynqraNormEmail(targetEmail);
     if (!toEmail || fromEmail === toEmail) return;
     try {
-        await dbInst.collection('messageRequests').doc(`${fromEmail}_${toEmail}`).set({
+        const docId = `${fromEmail}_${toEmail}`;
+        const existing = await dbInst.collection('messageRequests').doc(docId).get().catch(() => null);
+        if (existing && existing.exists && existing.data()?.status === 'accepted') {
+            if (typeof openDirectChatFromProfile === 'function') openDirectChatFromProfile(toEmail, toEmail.split('@')[0], '');
+            return;
+        }
+        await dbInst.collection('messageRequests').doc(docId).set({
             fromEmail,
             toEmail,
             fromName: activeUser.name || fromEmail.split('@')[0],
             status: 'pending',
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
+        if (btnEl) {
+            btnEl.innerHTML = '<i class="fa-solid fa-paper-plane mr-1"></i> Requested';
+            btnEl.className = 'px-4 py-2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-bold text-xs cursor-pointer';
+        }
         if (typeof showToast === 'function') showToast('Message request sent!', 'success');
     } catch (e) {
         if (typeof showToast === 'function') showToast('Could not send request.', 'error');
@@ -884,12 +1069,15 @@ window.toggleFollowUser = async function (targetEmail, btnEl) {
 
     try {
         const doc = await followerRef.get();
+        const prevCount = Number(localStorage.getItem(`zynqra_followers_${cleanTarget}`) || 0);
         if (doc.exists) {
             await followerRef.delete();
             await targetUserRef.set({
                 followersCount: firebase.firestore.FieldValue.increment(-1),
                 subs: firebase.firestore.FieldValue.increment(-1)
             }, { merge: true });
+            const nextCount = Math.max(0, prevCount - 1);
+            _zynqraEmitFollowerEvent(cleanTarget, nextCount);
             if (btnEl) {
                 btnEl.textContent = 'Follow';
                 btnEl.className = 'px-5 py-2 rounded-full bg-white text-dark-950 font-bold text-xs cursor-pointer transition';
@@ -906,6 +1094,8 @@ window.toggleFollowUser = async function (targetEmail, btnEl) {
                 followersCount: firebase.firestore.FieldValue.increment(1),
                 subs: firebase.firestore.FieldValue.increment(1)
             }, { merge: true });
+            const nextCount = prevCount + 1;
+            _zynqraEmitFollowerEvent(cleanTarget, nextCount);
             if (btnEl) {
                 btnEl.textContent = 'Following';
                 btnEl.className = 'px-5 py-2 rounded-full bg-white/15 text-white font-bold text-xs cursor-pointer transition';
