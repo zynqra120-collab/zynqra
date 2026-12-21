@@ -7,12 +7,14 @@
     const ACCEPTED_STORAGE_KEY = 'zynqra_accepted_requests_v1';
     const FOLLOWING_STORAGE_KEY = 'zynqra_following_map_v1';
     const REQUESTED_STORAGE_KEY = 'zynqra_requested_map_v1';
+    const BLOCKED_STORAGE_KEY = 'zynqra_blocked_requests_v1';
 
     let _creatorsCache = [];
     let _followingSet = new Set();
     let _followerOfMeSet = new Set();
     let _requestedSet = new Set();
     let _acceptedSet = new Set();
+    let _blockedSet = new Set();
     let _activeFilter = 'all';
     let _searchQuery = '';
     let _dirUnsub = null;
@@ -267,19 +269,22 @@
         const followsMe = _followerOfMeSet.has(clean);
         const isAccepted = _acceptedSet.has(clean);
         const isReq = _requestedSet.has(clean);
+        const isBlocked = _blockedSet.has(clean);
 
         const followLabel = isFollowing ? 'Following' : (followsMe ? 'Follow Back' : 'Follow');
         const followClass = isFollowing
             ? 'bg-white/15 text-white border border-white/15'
             : (followsMe ? 'bg-cyan-400 text-black' : 'bg-white text-black');
 
-        const actionBtn = isAccepted
-            ? `<button type="button" data-msg-email="${clean}" data-msg-name="${_safeText(userObj.name)}" data-msg-avatar="${_safeImg(userObj.avatar, userObj.name)}" class="px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer bg-emerald-400 text-black hover:bg-emerald-300">
-                   <i class="fa-solid fa-comment-dots mr-1"></i>Messenger
-               </button>`
-            : `<button type="button" data-req-email="${clean}" class="px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30'}">
-                   <i class="fa-solid fa-paper-plane mr-1"></i>${isReq ? 'Requested' : 'Request'}
-               </button>`;
+        const actionBtn = isBlocked
+            ? `<button type="button" disabled class="px-4 py-2.5 rounded-xl text-xs font-bold bg-red-500/20 text-red-300 border border-red-400/30 cursor-not-allowed">Blocked</button>`
+            : isAccepted
+                ? `<button type="button" data-msg-email="${clean}" data-msg-name="${_safeText(userObj.name)}" data-msg-avatar="${_safeImg(userObj.avatar, userObj.name)}" class="px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer bg-emerald-400 text-black hover:bg-emerald-300">
+                       <i class="fa-solid fa-comment-dots mr-1"></i>Messenger
+                   </button>`
+                : `<button type="button" data-req-email="${clean}" class="px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30'}">
+                       <i class="fa-solid fa-paper-plane mr-1"></i>${isReq ? 'Requested' : 'Request'}
+                   </button>`;
 
         const videosHtml = videos.length
             ? videos.map(v => {
@@ -363,30 +368,33 @@
         if (me && me === clean) {
             window.closeExternalProfileOverlay();
             if (typeof switchPage === 'function') switchPage('profile');
-            if (typeof loadUserProfile === 'function') loadUserProfile();
+            if (typeof window.loadUserProfile === 'function') window.loadUserProfile();
             return;
         }
 
-        const extPage = document.getElementById('page-external-profile');
-        if (extPage && typeof _profileChannelOpenExternal === 'function' && !_delegatingToProfileChannel) {
-            _delegatingToProfileChannel = true;
-            try {
-                await _profileChannelOpenExternal(clean);
-                const failed = /Failed to load channel/i.test(extPage.textContent || '');
-                if (!failed) return;
-            } catch (e) {}
-            finally {
-                _delegatingToProfileChannel = false;
-            }
-        }
-
         const extOverlay = _ensureExternalProfileOverlay();
-        extOverlay.classList.remove('hidden');
-
         let userObj = _getCreatorRecord(clean);
         const allVids = Array.isArray(window.globalAllVideos) ? window.globalAllVideos : [];
         let userVids = allVids.filter(v => _norm(v.uploaderEmail || v.userEmail || v.email) === clean);
 
+        if (typeof _profileChannelOpenExternal === 'function' && !_delegatingToProfileChannel) {
+            _delegatingToProfileChannel = true;
+            try {
+                await _profileChannelOpenExternal(clean);
+                const extPage = document.getElementById('page-external-profile');
+                const failed = !extPage || /failed to load channel/i.test(extPage.textContent || '');
+                if (!failed) {
+                    extOverlay.classList.add('hidden');
+                    return;
+                }
+            } catch (e) {
+                // Fall through to read-only external channel overlay
+            } finally {
+                _delegatingToProfileChannel = false;
+            }
+        }
+
+        extOverlay.classList.remove('hidden');
         _renderExternalProfileContent(clean, userObj, userVids);
 
         const dbInst = _getDb();
@@ -421,6 +429,46 @@
         } catch (e) {}
     };
 
+    // Messenger request moderation helpers (Accept / Delete / Block)
+    window.zynqraDeleteMessageRequest = async function (reqId, peerEmail) {
+        const dbInst = _getDb();
+        const peer = _norm(peerEmail);
+        if (dbInst && reqId) {
+            await dbInst.collection('messageRequests').doc(reqId).delete().catch(() => {});
+        }
+        if (peer) {
+            _acceptedSet.delete(peer);
+            _requestedSet.delete(peer);
+            _writeAcceptedLocal(_acceptedSet);
+            _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
+        }
+        _renderDirectoryCards();
+        _toast('Request deleted.');
+    };
+
+    window.zynqraBlockMessageRequest = async function (reqId, peerEmail) {
+        const dbInst = _getDb();
+        const me = _myEmail();
+        const peer = _norm(peerEmail);
+        if (dbInst && reqId) {
+            await dbInst.collection('messageRequests').doc(reqId).set({
+                status: 'blocked',
+                blockedBy: me,
+                blockedAt: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true }).catch(() => {});
+        }
+        if (peer) {
+            _blockedSet.add(peer);
+            _acceptedSet.delete(peer);
+            _requestedSet.delete(peer);
+            _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
+            _writeAcceptedLocal(_acceptedSet);
+            _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
+        }
+        _renderDirectoryCards();
+        _toast('User blocked.', 'error');
+    };
+
     function _bindRequestListeners() {
         const dbInst = _getDb();
         const me = _myEmail();
@@ -431,25 +479,31 @@
         _acceptedSet = _readAcceptedLocal();
         _followingSet = _readLocalSet(FOLLOWING_STORAGE_KEY);
         _requestedSet = _readLocalSet(REQUESTED_STORAGE_KEY);
+        _blockedSet = _readLocalSet(BLOCKED_STORAGE_KEY);
 
         if (!dbInst || !me) return;
 
         const applySnapshot = () => {
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
+            _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
             _renderDirectoryCards();
-            if (_activeExtEmail && document.getElementById('zynqraExtProfileOverlay') && !document.getElementById('zynqraExtProfileOverlay').classList.contains('hidden')) {
-                _renderExternalProfileContent(
-                    _activeExtEmail,
-                    _getCreatorRecord(_activeExtEmail),
-                    (Array.isArray(window.globalAllVideos) ? window.globalAllVideos : []).filter(v => _norm(v.uploaderEmail || v.userEmail || v.email) === _activeExtEmail)
-                );
+            if (_activeExtEmail) {
+                const extOverlay = document.getElementById('zynqraExtProfileOverlay');
+                if (extOverlay && !extOverlay.classList.contains('hidden')) {
+                    _renderExternalProfileContent(
+                        _activeExtEmail,
+                        _getCreatorRecord(_activeExtEmail),
+                        (Array.isArray(window.globalAllVideos) ? window.globalAllVideos : []).filter(v => _norm(v.uploaderEmail || v.userEmail || v.email) === _activeExtEmail)
+                    );
+                }
             }
         };
 
         _outReqUnsub = dbInst.collection('messageRequests').where('fromEmail', '==', me).onSnapshot((snap) => {
             const nextReq = new Set();
             const nextAcc = new Set(_acceptedSet);
+            const nextBlk = new Set(_blockedSet);
             snap.forEach(d => {
                 const r = d.data() || {};
                 const peer = _norm(r.toEmail);
@@ -457,17 +511,24 @@
                 if (r.status === 'accepted') {
                     nextAcc.add(peer);
                     nextReq.delete(peer);
+                    nextBlk.delete(peer);
+                } else if (r.status === 'blocked') {
+                    nextBlk.add(peer);
+                    nextAcc.delete(peer);
+                    nextReq.delete(peer);
                 } else if (r.status === 'pending') {
                     nextReq.add(peer);
                 }
             });
             _requestedSet = nextReq;
             _acceptedSet = nextAcc;
+            _blockedSet = nextBlk;
             applySnapshot();
         }, () => {});
 
         _inReqUnsub = dbInst.collection('messageRequests').where('toEmail', '==', me).onSnapshot((snap) => {
             const nextAcc = new Set(_acceptedSet);
+            const nextBlk = new Set(_blockedSet);
             snap.forEach(d => {
                 const r = d.data() || {};
                 const peer = _norm(r.fromEmail);
@@ -475,9 +536,14 @@
                 if (r.status === 'accepted') {
                     nextAcc.add(peer);
                     _requestedSet.delete(peer);
+                    nextBlk.delete(peer);
+                } else if (r.status === 'blocked') {
+                    nextBlk.add(peer);
+                    nextAcc.delete(peer);
                 }
             });
             _acceptedSet = nextAcc;
+            _blockedSet = nextBlk;
             applySnapshot();
         }, () => {});
 
@@ -496,6 +562,7 @@
         _followingSet = _readLocalSet(FOLLOWING_STORAGE_KEY);
         _requestedSet = _readLocalSet(REQUESTED_STORAGE_KEY);
         _acceptedSet = _readAcceptedLocal();
+        _blockedSet = _readLocalSet(BLOCKED_STORAGE_KEY);
         _followerOfMeSet = new Set();
         if (!dbInst || !me) return;
 
@@ -515,6 +582,7 @@
                     const peer = _norm(r.toEmail);
                     if (!peer) return;
                     if (r.status === 'accepted') _acceptedSet.add(peer);
+                    else if (r.status === 'blocked') _blockedSet.add(peer);
                     else if (r.status === 'pending') _requestedSet.add(peer);
                 });
             }
@@ -524,10 +592,12 @@
                     const peer = _norm(r.fromEmail);
                     if (!peer) return;
                     if (r.status === 'accepted') _acceptedSet.add(peer);
+                    else if (r.status === 'blocked') _blockedSet.add(peer);
                 });
             }
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
+            _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
 
             const checkList = _creatorsCache.slice(0, 60);
             await Promise.all(checkList.map(async (u) => {
@@ -604,19 +674,22 @@
             const followsMe = _followerOfMeSet.has(u.email);
             const isAccepted = _acceptedSet.has(u.email);
             const isReq = _requestedSet.has(u.email);
+            const isBlocked = _blockedSet.has(u.email);
 
             const followLabel = isFollowing ? 'Following' : (followsMe ? 'Follow Back' : 'Follow');
             const followClass = isFollowing
                 ? 'bg-white/15 text-white border border-white/15'
                 : (followsMe ? 'bg-cyan-400 text-black' : 'bg-white text-black');
 
-            const actionBtnHtml = isAccepted
-                ? `<button type="button" data-msg-email="${u.email}" data-msg-name="${_safeText(u.name)}" data-msg-avatar="${_safeImg(u.avatar, u.name)}" class="px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition bg-emerald-400 text-black hover:bg-emerald-300">
-                       <i class="fa-solid fa-comment-dots mr-1"></i>Messenger
-                   </button>`
-                : `<button type="button" data-req-email="${u.email}" class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 hover:bg-cyan-500/25'}">
-                       <i class="fa-solid fa-paper-plane mr-1"></i>${isReq ? 'Requested' : 'Request'}
-                   </button>`;
+            const actionBtnHtml = isBlocked
+                ? `<button type="button" disabled class="px-3 py-2 rounded-xl text-xs font-bold bg-red-500/20 text-red-300 border border-red-400/30 cursor-not-allowed">Blocked</button>`
+                : isAccepted
+                    ? `<button type="button" data-msg-email="${u.email}" data-msg-name="${_safeText(u.name)}" data-msg-avatar="${_safeImg(u.avatar, u.name)}" class="px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition bg-emerald-400 text-black hover:bg-emerald-300">
+                           <i class="fa-solid fa-comment-dots mr-1"></i>Messenger
+                       </button>`
+                    : `<button type="button" data-req-email="${u.email}" class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 hover:bg-cyan-500/25'}">
+                           <i class="fa-solid fa-paper-plane mr-1"></i>${isReq ? 'Requested' : 'Request'}
+                       </button>`;
 
             return `
                 <div class="bg-[#121824] border border-white/10 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-cyan-400/40 transition">
@@ -827,7 +900,7 @@
             if (typeof window.triggerGoogleLogin === 'function') window.triggerGoogleLogin();
             return;
         }
-        if (!cleanTarget || me === cleanTarget || _busyReq.has(cleanTarget)) return;
+        if (!cleanTarget || me === cleanTarget || _busyReq.has(cleanTarget) || _blockedSet.has(cleanTarget)) return;
 
         if (_acceptedSet.has(cleanTarget)) {
             window.zynqraDirOpenMessenger(cleanTarget);
@@ -984,7 +1057,6 @@
             window.closeExternalProfileOverlay();
             window.closeCreatorsDirectoryPage();
             if (typeof switchPage === 'function') switchPage('profile');
-            if (typeof loadUserProfile === 'function') loadUserProfile();
             return;
         }
 
