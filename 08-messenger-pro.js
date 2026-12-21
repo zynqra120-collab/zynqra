@@ -56,6 +56,7 @@ function ensureProMessengerFullscreenStyles() {
 const PRO_BLOCKED_KEY = 'zynqra_pro_blocked_users_v1';
 const PRO_PREFS_KEY = 'zynqra_pro_messenger_prefs_v1';
 const PRO_LOCAL_REQ_KEY = 'zynqra_pending_requests_inbox_v1';
+const PRO_ACCEPTED_BRIDGE_KEY = 'zynqra_accepted_requests_v1';
 let _proMediaRecorder = null;
 let _proAudioChunks = [];
 let _proIsRecording = false;
@@ -75,6 +76,26 @@ const PRO_CHAT_THEMES = {
 
 function _proNormEmail(email) {
     return String(email || '').toLowerCase().trim();
+}
+
+function _proSyncAcceptedBridge(myEmail, peerEmail, add) {
+    try {
+        const me = _proNormEmail(myEmail);
+        const peer = _proNormEmail(peerEmail);
+        if (!me || !peer) return;
+        const raw = JSON.parse(localStorage.getItem(PRO_ACCEPTED_BRIDGE_KEY) || '{}');
+        const setObj = new Set((Array.isArray(raw?.[me]) ? raw[me] : []).map(_proNormEmail).filter(Boolean));
+        if (add) setObj.add(peer);
+        else setObj.delete(peer);
+        raw[me] = Array.from(setObj);
+        localStorage.setItem(PRO_ACCEPTED_BRIDGE_KEY, JSON.stringify(raw));
+
+        const reqRaw = JSON.parse(localStorage.getItem('zynqra_requested_map_v1') || '{}');
+        const reqSet = new Set((Array.isArray(reqRaw?.[me]) ? reqRaw[me] : []).map(_proNormEmail).filter(Boolean));
+        reqSet.delete(peer);
+        reqRaw[me] = Array.from(reqSet);
+        localStorage.setItem('zynqra_requested_map_v1', JSON.stringify(reqRaw));
+    } catch (e) {}
 }
 
 function _proGetBlockedSet(myEmail) {
@@ -308,9 +329,9 @@ function buildProMessengerUI() {
             <div id="proMessengerThreadsList" class="flex-1 overflow-y-auto divide-y divide-white/5 pb-6"></div>
         </div>
 
-        <!-- 2. ACTIVE CHAT THREAD VIEW (WITH AUDIO CALL & VIDEO CALL BUTTONS) -->
+        <!-- 2. ACTIVE CHAT THREAD VIEW (WITH AUDIO CALL, VIDEO CALL & ⋮ MORE MENU) -->
         <div id="messengerActiveThreadView" class="hidden flex-col w-full h-full bg-[#0b0f19] text-white overflow-hidden">
-            <div class="flex items-center justify-between px-3 py-2.5 border-b border-white/10 bg-[#0f172a] shrink-0">
+            <div class="relative flex items-center justify-between px-3 py-2.5 border-b border-white/10 bg-[#0f172a] shrink-0">
                 <div class="flex items-center space-x-2.5 min-w-0">
                     <button type="button" id="proBackToInboxBtn" class="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer shrink-0">
                         <i class="fa-solid fa-chevron-left text-sm"></i>
@@ -328,8 +349,21 @@ function buildProMessengerUI() {
                     <button type="button" id="proStartVideoCallBtn" class="w-9 h-9 rounded-full bg-brand-cyan/20 hover:bg-brand-cyan text-brand-cyan hover:text-dark-950 flex items-center justify-center cursor-pointer transition" title="Video Call">
                         <i class="fa-solid fa-video text-xs"></i>
                     </button>
-                    <button type="button" id="proThreadBlockBtn" class="px-2.5 h-9 rounded-full bg-red-500/15 hover:bg-red-500/30 text-red-300 border border-red-500/30 text-[11px] font-bold cursor-pointer transition" title="Block User">
-                        Block
+                    <button type="button" id="proThreadMoreBtn" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition" title="More Options" aria-label="More Options">
+                        <i class="fa-solid fa-ellipsis-vertical text-sm"></i>
+                    </button>
+                </div>
+
+                <!-- 3-Dot Pro Menu Dropdown -->
+                <div id="proThreadMoreMenu" class="hidden absolute right-3 top-14 w-48 rounded-2xl bg-[#111827] border border-white/15 shadow-2xl p-1.5 z-50 space-y-1">
+                    <button type="button" id="proMenuBlockBtn" class="w-full text-left px-3 py-2 rounded-xl hover:bg-red-500/20 text-red-300 text-xs font-bold flex items-center gap-2 cursor-pointer">
+                        <i class="fa-solid fa-ban"></i><span>Block User</span>
+                    </button>
+                    <button type="button" id="proMenuClearChatBtn" class="w-full text-left px-3 py-2 rounded-xl hover:bg-white/10 text-gray-200 text-xs font-bold flex items-center gap-2 cursor-pointer">
+                        <i class="fa-solid fa-broom text-amber-300"></i><span>Clear Chat</span>
+                    </button>
+                    <button type="button" id="proMenuSettingsBtn" class="w-full text-left px-3 py-2 rounded-xl hover:bg-white/10 text-cyan-300 text-xs font-bold flex items-center gap-2 cursor-pointer">
+                        <i class="fa-solid fa-gear"></i><span>Chat Settings</span>
                     </button>
                 </div>
             </div>
@@ -428,11 +462,43 @@ function buildProMessengerUI() {
         document.getElementById('proReplyPreviewBar')?.classList.add('hidden');
     };
 
-    // Block button in active thread
-    document.getElementById('proThreadBlockBtn').onclick = async () => {
+    // 3-Dot More Menu in Active Thread
+    const moreMenu = document.getElementById('proThreadMoreMenu');
+    document.getElementById('proThreadMoreBtn').onclick = (ev) => {
+        ev.stopPropagation();
+        moreMenu.classList.toggle('hidden');
+    };
+    document.addEventListener('click', (ev) => {
+        if (!ev.target.closest('#proThreadMoreMenu') && !ev.target.closest('#proThreadMoreBtn')) {
+            moreMenu?.classList.add('hidden');
+        }
+    });
+
+    document.getElementById('proMenuBlockBtn').onclick = async () => {
+        moreMenu.classList.add('hidden');
         if (!window._proActivePeer?.email) return;
         await proBlockUser(window._proActivePeer.email);
         document.getElementById('proBackToInboxBtn').click();
+    };
+    document.getElementById('proMenuClearChatBtn').onclick = async () => {
+        moreMenu.classList.add('hidden');
+        const activeAuth = firebase.auth().currentUser || currentUser;
+        if (!activeAuth) return;
+        const myEmail = _proNormEmail(activeAuth.email);
+        if (window._proActivePeer?.email) {
+            const roomId = [myEmail, _proNormEmail(window._proActivePeer.email)].sort().join('_');
+            const snap = await db.collection("messages").where("roomId", "==", roomId).get().catch(() => null);
+            if (snap) await Promise.all(snap.docs.map(d => d.ref.delete().catch(() => {})));
+            showToast('Chat cleared.');
+        } else if (window._proActiveGroup?.id) {
+            const snap = await db.collection("group_messages").where("groupId", "==", window._proActiveGroup.id).get().catch(() => null);
+            if (snap) await Promise.all(snap.docs.map(d => d.ref.delete().catch(() => {})));
+            showToast('Group chat cleared.');
+        }
+    };
+    document.getElementById('proMenuSettingsBtn').onclick = () => {
+        moreMenu.classList.add('hidden');
+        openProMessagingSettings();
     };
 
     // Audio & Video Call Triggers
@@ -802,15 +868,24 @@ async function _proResolveRequestAction(action, reqId, peerEmail, myEmail) {
 
     if (action === 'accept') {
         _proUpdateLocalInboxRequest(me, peer, 'accepted');
+        _proSyncAcceptedBridge(me, peer, true);
         await Promise.all([
             reqId ? db.collection("message_requests").doc(reqId).set({ status: 'accepted' }, { merge: true }).catch(() => {}) : Promise.resolve(),
-            db.collection("message_requests").doc(roomId).set({ status: 'accepted' }, { merge: true }).catch(() => {}),
-            db.collection("messageRequests").doc(`${peer}_${me}`).set({ status: 'accepted' }, { merge: true }).catch(() => {}),
-            db.collection("messageRequests").doc(`${me}_${peer}`).set({ status: 'accepted' }, { merge: true }).catch(() => {})
+            db.collection("message_requests").doc(roomId).set({ users: [me, peer], status: 'accepted' }, { merge: true }).catch(() => {}),
+            db.collection("messageRequests").doc(`${peer}_${me}`).set({ fromEmail: peer, toEmail: me, status: 'accepted' }, { merge: true }).catch(() => {}),
+            db.collection("messageRequests").doc(`${me}_${peer}`).set({ fromEmail: me, toEmail: peer, status: 'accepted' }, { merge: true }).catch(() => {}),
+            db.collection("users").doc(me).collection("messenger_contacts").doc(peer).set({
+                email: peer, acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true }).catch(() => {}),
+            db.collection("users").doc(peer).collection("messenger_contacts").doc(me).set({
+                email: me, acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true }).catch(() => {})
         ]);
-        showToast('Request accepted!');
+        showToast('Request accepted! Added to Messenger.');
+        renderProMessengerInbox();
     } else if (action === 'delete') {
         _proUpdateLocalInboxRequest(me, peer, 'delete');
+        _proSyncAcceptedBridge(me, peer, false);
         await Promise.all([
             reqId ? db.collection("message_requests").doc(reqId).delete().catch(() => {}) : Promise.resolve(),
             db.collection("message_requests").doc(roomId).delete().catch(() => {}),
@@ -820,6 +895,7 @@ async function _proResolveRequestAction(action, reqId, peerEmail, myEmail) {
         showToast('Request deleted.');
     } else if (action === 'block') {
         _proUpdateLocalInboxRequest(me, peer, 'blocked');
+        _proSyncAcceptedBridge(me, peer, false);
         const setObj = _proGetBlockedSet(me);
         setObj.add(peer);
         _proSaveBlockedSet(me, setObj);
@@ -831,6 +907,7 @@ async function _proResolveRequestAction(action, reqId, peerEmail, myEmail) {
         showToast('User blocked.');
     }
     updateMessengerRequestBadges();
+    window.dispatchEvent(new CustomEvent('zynqra:message-requests-updated'));
 }
 
 async function proBlockUser(targetEmail) {
@@ -855,6 +932,27 @@ async function proUnblockUser(targetEmail) {
     showToast('User unblocked.');
     openProMessagingSettings();
 }
+
+// Document-level delegate so .pro-req-accept / .pro-req-delete / .pro-req-block always work
+document.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('.pro-req-accept, .pro-req-delete, .pro-req-block');
+    if (!btn) return;
+    const activeAuth = firebase.auth().currentUser || currentUser;
+    if (!activeAuth) return;
+    const peer = btn.getAttribute('data-req-email');
+    const rid = btn.getAttribute('data-req-id') || '';
+    if (!peer) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    btn.disabled = true;
+    const action = btn.classList.contains('pro-req-accept')
+        ? 'accept'
+        : btn.classList.contains('pro-req-delete') ? 'delete' : 'block';
+    await _proResolveRequestAction(action, rid, peer, activeAuth.email);
+    const row = btn.closest('[data-req-row]');
+    if (row) row.remove();
+    if (action === 'block') openProMessagingSettings();
+}, true);
 
 // =========================================================================
 // 3. GROUP CREATION (WITH PROFILE AVATAR) & MESSAGING SETTINGS MODALS
@@ -980,6 +1078,97 @@ async function openCreateGroupModal() {
 }
 window.openCreateGroupModal = openCreateGroupModal;
 
+// Settings Sub-Page Drawer (আলাদা পেজের মতো করে খুলে)
+function openProSettingsSubPage(section, myEmail, pendingList, prefs) {
+    let sub = document.getElementById('zynqraSettingsSubPage');
+    if (!sub) {
+        sub = document.createElement('div');
+        sub.id = 'zynqraSettingsSubPage';
+        sub.className = 'fixed inset-0 bg-[#0b0f19] z-[99996] flex flex-col text-white';
+        document.body.appendChild(sub);
+    }
+    const blockedSet = _proGetBlockedSet(myEmail);
+    let title = 'Settings';
+    let bodyHtml = '';
+
+    if (section === 'requests') {
+        title = `Message Requests (${pendingList.length})`;
+        bodyHtml = pendingList.length === 0
+            ? `<p class="text-xs text-gray-500 text-center py-10">No pending message requests.</p>`
+            : pendingList.map(r => `
+                <div data-req-row="${_proEscapeAttr(r.senderEmail)}" class="bg-dark-900 border border-white/10 p-3.5 rounded-2xl flex items-center justify-between gap-2">
+                    <div class="flex items-center space-x-2.5 min-w-0">
+                        <img src="${_proEscapeAttr(_proSafeUrl(r.senderAvatar, 'https://picsum.photos/seed/user/100/100'))}" class="w-10 h-10 rounded-full object-cover shrink-0">
+                        <div class="min-w-0">
+                            <p class="text-xs font-bold text-white truncate">${_proEscapeHtml(r.senderName || r.senderEmail)}</p>
+                            <p class="text-[11px] text-gray-400 truncate">${_proEscapeHtml(r.lastText || 'Sent a request')}</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" class="pro-req-accept bg-emerald-400 text-black font-black px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer" data-req-id="${_proEscapeAttr(r.id)}" data-req-email="${_proEscapeAttr(r.senderEmail)}">Accept</button>
+                        <button type="button" class="pro-req-delete bg-white/10 text-gray-200 font-bold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer" data-req-id="${_proEscapeAttr(r.id)}" data-req-email="${_proEscapeAttr(r.senderEmail)}">Delete</button>
+                        <button type="button" class="pro-req-block bg-red-500/20 text-red-300 font-bold px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer" data-req-id="${_proEscapeAttr(r.id)}" data-req-email="${_proEscapeAttr(r.senderEmail)}">Block</button>
+                    </div>
+                </div>
+            `).join('');
+    } else if (section === 'blocked') {
+        title = `Blocked Users (${blockedSet.size})`;
+        bodyHtml = blockedSet.size === 0
+            ? `<p class="text-xs text-gray-500 text-center py-10">No blocked users.</p>`
+            : Array.from(blockedSet).map(email => `
+                <div class="bg-dark-900 border border-red-500/20 p-3.5 rounded-2xl flex items-center justify-between gap-2">
+                    <p class="text-xs font-bold text-white truncate">${_proEscapeHtml(email)}</p>
+                    <button type="button" class="pro-unblock-btn bg-brand-cyan text-dark-950 font-black px-3 py-1.5 rounded-lg text-[11px] cursor-pointer shrink-0" data-unblock-email="${_proEscapeAttr(email)}">Unblock</button>
+                </div>
+            `).join('');
+    } else if (section === 'blockRequest') {
+        title = 'Block Unknown Requests';
+        bodyHtml = `
+            <div class="bg-dark-900 border border-white/10 rounded-2xl p-4 flex items-center justify-between">
+                <div><p class="text-sm font-bold">Block Request</p><p class="text-xs text-gray-400">Prevent unknown users from sending requests</p></div>
+                <button type="button" id="subToggleBlockReq" class="px-4 py-2 rounded-xl bg-brand-cyan text-dark-950 font-black text-xs cursor-pointer">${prefs.blockUnknownRequests ? 'Turn OFF' : 'Turn ON'}</button>
+            </div>
+        `;
+    } else if (section === 'activeStatus') {
+        title = 'Active Status';
+        bodyHtml = `
+            <div class="bg-dark-900 border border-white/10 rounded-2xl p-4 flex items-center justify-between">
+                <div><p class="text-sm font-bold">Show Active Status</p><p class="text-xs text-gray-400">Let friends see when you are online</p></div>
+                <button type="button" id="subToggleActive" class="px-4 py-2 rounded-xl bg-emerald-400 text-black font-black text-xs cursor-pointer">${prefs.activeStatus ? 'Turn OFF' : 'Turn ON'}</button>
+            </div>
+        `;
+    } else {
+        title = 'Message Safety Filter';
+        bodyHtml = `
+            <div class="bg-dark-900 border border-white/10 rounded-2xl p-4 flex items-center justify-between">
+                <div><p class="text-sm font-bold">Safety Filter</p><p class="text-xs text-gray-400">Filter spam and unsafe messages</p></div>
+                <button type="button" id="subToggleSafety" class="px-4 py-2 rounded-xl bg-brand-cyan text-dark-950 font-black text-xs cursor-pointer">${prefs.safetyFilter ? 'Turn OFF' : 'Turn ON'}</button>
+            </div>
+        `;
+    }
+
+    sub.classList.remove('hidden');
+    sub.innerHTML = `
+        <div class="flex items-center gap-3 px-4 py-3.5 border-b border-white/10 bg-[#0f172a]">
+            <button type="button" id="closeProSubPageBtn" class="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer">
+                <i class="fa-solid fa-chevron-left text-sm"></i>
+            </button>
+            <h2 class="text-base font-black text-white">${_proEscapeHtml(title)}</h2>
+        </div>
+        <div class="flex-1 overflow-y-auto p-4 space-y-2.5">${bodyHtml}</div>
+    `;
+    sub.querySelector('#closeProSubPageBtn').onclick = () => { sub.classList.add('hidden'); openProMessagingSettings(); };
+    sub.querySelectorAll('.pro-unblock-btn').forEach(btn => {
+        btn.onclick = async () => { await proUnblockUser(btn.getAttribute('data-unblock-email')); openProSettingsSubPage('blocked', myEmail, pendingList, _proGetPrefs(myEmail)); };
+    });
+    const tBlock = sub.querySelector('#subToggleBlockReq');
+    if (tBlock) tBlock.onclick = () => { _proSavePrefs(myEmail, { ...prefs, blockUnknownRequests: !prefs.blockUnknownRequests }); openProSettingsSubPage('blockRequest', myEmail, pendingList, _proGetPrefs(myEmail)); };
+    const tAct = sub.querySelector('#subToggleActive');
+    if (tAct) tAct.onclick = () => { _proSavePrefs(myEmail, { ...prefs, activeStatus: !prefs.activeStatus }); openProSettingsSubPage('activeStatus', myEmail, pendingList, _proGetPrefs(myEmail)); };
+    const tSaf = sub.querySelector('#subToggleSafety');
+    if (tSaf) tSaf.onclick = () => { _proSavePrefs(myEmail, { ...prefs, safetyFilter: !prefs.safetyFilter }); openProSettingsSubPage('safety', myEmail, pendingList, _proGetPrefs(myEmail)); };
+}
+
 async function openProMessagingSettings() {
     const activeAuth = firebase.auth().currentUser || currentUser;
     if (!activeAuth) { if (typeof openEasyAuthModal === 'function') openEasyAuthModal('login'); return; }
@@ -994,102 +1183,7 @@ async function openProMessagingSettings() {
         document.body.appendChild(modal);
     }
 
-    modal.classList.remove('hidden');
-    modal.innerHTML = `
-        <div class="flex items-center space-x-3 px-4 py-3.5 border-b border-white/10 bg-[#0f172a]">
-            <button type="button" id="closeProMsgSettingsBtn" class="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer">
-                <i class="fa-solid fa-chevron-left text-sm"></i>
-            </button>
-            <h2 class="text-base font-black text-white">Message Requests & Settings</h2>
-        </div>
-        <div class="flex-1 overflow-y-auto p-4 space-y-5 text-white">
-            <div id="settCreateGroupRow" class="bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-brand-cyan">
-                <div class="flex items-center space-x-3">
-                    <i class="fa-solid fa-users text-brand-cyan text-base"></i>
-                    <div><p class="text-sm font-bold">Create New Group</p><p class="text-[11px] text-gray-400">Start a group chat with profile photo</p></div>
-                </div>
-                <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
-            </div>
-
-            <!-- 7 Chat Theme Colors -->
-            <div class="bg-dark-900 border border-white/10 rounded-xl p-3.5 space-y-2.5">
-                <div class="flex items-center justify-between">
-                    <p class="text-xs font-extrabold uppercase text-brand-cyan">Chat Theme Colors (7)</p>
-                    <span class="text-[11px] text-gray-400">${PRO_CHAT_THEMES[prefs.theme]?.name || 'Cyan Neon'}</span>
-                </div>
-                <div class="grid grid-cols-7 gap-2">
-                    ${Object.entries(PRO_CHAT_THEMES).map(([key, th]) => `
-                        <button type="button" data-theme-key="${key}" title="${th.name}" class="pro-theme-swatch h-9 rounded-full border-2 cursor-pointer transition ${prefs.theme === key ? 'border-white scale-110' : 'border-white/20'}" style="background:${th.mineBg};"></button>
-                    `).join('')}
-                </div>
-            </div>
-
-            <!-- Action Buttons Row: Requests, Block Request, Active Status, Safety -->
-            <div class="grid grid-cols-2 gap-2">
-                <button type="button" id="settJumpRequestsBtn" class="px-3 py-2.5 rounded-xl border border-brand-cyan/40 bg-brand-cyan/15 text-brand-cyan text-xs font-extrabold cursor-pointer transition flex items-center justify-between">
-                    <span>Requests</span>
-                    <span id="settReqCountBadge" class="hidden bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">0</span>
-                </button>
-                <button type="button" id="settToggleBlockReqBtn" class="px-3 py-2.5 rounded-xl border text-xs font-extrabold cursor-pointer transition ${prefs.blockUnknownRequests ? 'bg-red-500/20 border-red-400/50 text-red-200' : 'bg-dark-900 border-white/15 text-white'}">
-                    Block Request: ${prefs.blockUnknownRequests ? 'ON' : 'OFF'}
-                </button>
-                <button type="button" id="settToggleActiveStatusBtn" class="px-3 py-2.5 rounded-xl border text-xs font-extrabold cursor-pointer transition ${prefs.activeStatus ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-dark-900 border-white/15 text-gray-300'}">
-                    Active Status: ${prefs.activeStatus ? 'ON' : 'OFF'}
-                </button>
-                <button type="button" id="settToggleSafetyBtn" class="px-3 py-2.5 rounded-xl border text-xs font-extrabold cursor-pointer transition ${prefs.safetyFilter ? 'bg-brand-cyan/20 border-brand-cyan/50 text-brand-cyan' : 'bg-dark-900 border-white/15 text-gray-300'}">
-                    Safety: ${prefs.safetyFilter ? 'ON' : 'OFF'}
-                </button>
-            </div>
-
-            <div id="settRequestsSection" class="space-y-2">
-                <h3 class="text-xs font-extrabold uppercase text-brand-cyan">Pending Message Requests</h3>
-                <div id="settPendingRequestsContainer" class="space-y-2"><p class="text-xs text-gray-400 py-4 text-center">Loading requests...</p></div>
-            </div>
-            <div class="space-y-2">
-                <h3 class="text-xs font-extrabold uppercase text-red-400">Blocked Users</h3>
-                <div id="settBlockedUsersContainer" class="space-y-2"></div>
-            </div>
-        </div>
-    `;
-
-    modal.querySelector('#closeProMsgSettingsBtn').onclick = () => modal.classList.add('hidden');
-    modal.querySelector('#settCreateGroupRow').onclick = () => { modal.classList.add('hidden'); openCreateGroupModal(); };
-    modal.querySelector('#settJumpRequestsBtn').onclick = () => {
-        document.getElementById('settRequestsSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    };
-
-    modal.querySelectorAll('.pro-theme-swatch').forEach(sw => {
-        sw.onclick = () => {
-            const key = sw.getAttribute('data-theme-key');
-            const next = { ..._proGetPrefs(myEmail), theme: key };
-            _proSavePrefs(myEmail, next);
-            showToast(`Theme changed to ${PRO_CHAT_THEMES[key]?.name || key}`);
-            openProMessagingSettings();
-        };
-    });
-
-    modal.querySelector('#settToggleBlockReqBtn').onclick = () => {
-        const next = { ..._proGetPrefs(myEmail), blockUnknownRequests: !prefs.blockUnknownRequests };
-        _proSavePrefs(myEmail, next);
-        showToast(next.blockUnknownRequests ? 'Unknown message requests blocked.' : 'Message requests allowed.');
-        openProMessagingSettings();
-    };
-    modal.querySelector('#settToggleActiveStatusBtn').onclick = () => {
-        const next = { ..._proGetPrefs(myEmail), activeStatus: !prefs.activeStatus };
-        _proSavePrefs(myEmail, next);
-        showToast(next.activeStatus ? 'Active status enabled.' : 'Active status hidden.');
-        openProMessagingSettings();
-    };
-    modal.querySelector('#settToggleSafetyBtn').onclick = () => {
-        const next = { ..._proGetPrefs(myEmail), safetyFilter: !prefs.safetyFilter };
-        _proSavePrefs(myEmail, next);
-        showToast(next.safetyFilter ? 'Message safety filter enabled.' : 'Message safety filter off.');
-        openProMessagingSettings();
-    };
-
-    const reqContainer = document.getElementById('settPendingRequestsContainer');
     const blockedSet = _proGetBlockedSet(myEmail);
-
     const [reqSnap1, reqSnap2] = await Promise.all([
         db.collection("message_requests").where("receiverEmail", "==", myEmail).get().catch(() => null),
         db.collection("messageRequests").where("toEmail", "==", myEmail).get().catch(() => null)
@@ -1137,19 +1231,106 @@ async function openProMessagingSettings() {
             });
         });
     }
-
     const pendingList = Array.from(dedupMap.values());
-    const settBadge = document.getElementById('settReqCountBadge');
-    if (settBadge) {
-        settBadge.innerText = String(pendingList.length);
-        settBadge.classList.toggle('hidden', pendingList.length === 0);
-    }
 
-    const renderReqRows = () => {
-        if (pendingList.length === 0) {
-            reqContainer.innerHTML = `<p class="text-xs text-gray-500 text-center py-6 bg-dark-900 rounded-xl border border-white/5">No pending message requests.</p>`;
-            return;
-        }
+    modal.classList.remove('hidden');
+    modal.innerHTML = `
+        <div class="flex items-center space-x-3 px-4 py-3.5 border-b border-white/10 bg-[#0f172a]">
+            <button type="button" id="closeProMsgSettingsBtn" class="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer">
+                <i class="fa-solid fa-chevron-left text-sm"></i>
+            </button>
+            <h2 class="text-base font-black text-white">Message Requests & Settings</h2>
+        </div>
+        <div class="flex-1 overflow-y-auto p-4 space-y-4 text-white">
+            <div id="settCreateGroupRow" class="bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-brand-cyan">
+                <div class="flex items-center space-x-3">
+                    <i class="fa-solid fa-users text-brand-cyan text-base"></i>
+                    <div><p class="text-sm font-bold">Create New Group</p><p class="text-[11px] text-gray-400">Start a group chat with profile photo</p></div>
+                </div>
+                <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
+            </div>
+
+            <!-- 7 Chat Theme Colors -->
+            <div class="bg-dark-900 border border-white/10 rounded-xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <p class="text-xs font-extrabold uppercase text-brand-cyan">Chat Theme Colors (7)</p>
+                    <span class="text-[11px] text-gray-400">${PRO_CHAT_THEMES[prefs.theme]?.name || 'Cyan Neon'}</span>
+                </div>
+                <div class="grid grid-cols-7 gap-2">
+                    ${Object.entries(PRO_CHAT_THEMES).map(([key, th]) => `
+                        <button type="button" data-theme-key="${key}" title="${th.name}" class="pro-theme-swatch h-9 rounded-full border-2 cursor-pointer transition ${prefs.theme === key ? 'border-white scale-110' : 'border-white/20'}" style="background:${th.mineBg};"></button>
+                    `).join('')}
+                </div>
+            </div>
+
+            <!-- Page-style Settings Rows -->
+            <div class="space-y-2">
+                <button type="button" id="settOpenRequestsPageBtn" class="w-full bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-brand-cyan">
+                    <span class="text-sm font-bold text-white">Message Requests</span>
+                    <div class="flex items-center gap-2">
+                        <span id="settReqCountBadge" class="${pendingList.length ? '' : 'hidden'} bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">${pendingList.length}</span>
+                        <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
+                    </div>
+                </button>
+                <button type="button" id="settOpenBlockReqPageBtn" class="w-full bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-brand-cyan">
+                    <span class="text-sm font-bold text-white">Block Request</span>
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-bold text-cyan-300">${prefs.blockUnknownRequests ? 'ON' : 'OFF'}</span>
+                        <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
+                    </div>
+                </button>
+                <button type="button" id="settOpenActivePageBtn" class="w-full bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-brand-cyan">
+                    <span class="text-sm font-bold text-white">Active Status</span>
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-bold text-emerald-400">${prefs.activeStatus ? 'ON' : 'OFF'}</span>
+                        <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
+                    </div>
+                </button>
+                <button type="button" id="settOpenSafetyPageBtn" class="w-full bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-brand-cyan">
+                    <span class="text-sm font-bold text-white">Safety Filter</span>
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-bold text-cyan-300">${prefs.safetyFilter ? 'ON' : 'OFF'}</span>
+                        <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
+                    </div>
+                </button>
+                <button type="button" id="settOpenBlockedPageBtn" class="w-full bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-red-400/50">
+                    <span class="text-sm font-bold text-red-300">Blocked Users</span>
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-bold text-red-300">${blockedSet.size}</span>
+                        <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
+                    </div>
+                </button>
+            </div>
+
+            <div id="settRequestsSection" class="space-y-2">
+                <h3 class="text-xs font-extrabold uppercase text-brand-cyan">Pending Message Requests</h3>
+                <div id="settPendingRequestsContainer" class="space-y-2"></div>
+            </div>
+        </div>
+    `;
+
+    modal.querySelector('#closeProMsgSettingsBtn').onclick = () => modal.classList.add('hidden');
+    modal.querySelector('#settCreateGroupRow').onclick = () => { modal.classList.add('hidden'); openCreateGroupModal(); };
+    modal.querySelector('#settOpenRequestsPageBtn').onclick = () => openProSettingsSubPage('requests', myEmail, pendingList, prefs);
+    modal.querySelector('#settOpenBlockReqPageBtn').onclick = () => openProSettingsSubPage('blockRequest', myEmail, pendingList, prefs);
+    modal.querySelector('#settOpenActivePageBtn').onclick = () => openProSettingsSubPage('activeStatus', myEmail, pendingList, prefs);
+    modal.querySelector('#settOpenSafetyPageBtn').onclick = () => openProSettingsSubPage('safety', myEmail, pendingList, prefs);
+    modal.querySelector('#settOpenBlockedPageBtn').onclick = () => openProSettingsSubPage('blocked', myEmail, pendingList, prefs);
+
+    modal.querySelectorAll('.pro-theme-swatch').forEach(sw => {
+        sw.onclick = () => {
+            const key = sw.getAttribute('data-theme-key');
+            const next = { ..._proGetPrefs(myEmail), theme: key };
+            _proSavePrefs(myEmail, next);
+            showToast(`Theme changed to ${PRO_CHAT_THEMES[key]?.name || key}`);
+            openProMessagingSettings();
+        };
+    });
+
+    const reqContainer = document.getElementById('settPendingRequestsContainer');
+    if (pendingList.length === 0) {
+        reqContainer.innerHTML = `<p class="text-xs text-gray-500 text-center py-6 bg-dark-900 rounded-xl border border-white/5">No pending message requests.</p>`;
+    } else {
         reqContainer.innerHTML = pendingList.map(r => `
             <div data-req-row="${_proEscapeAttr(r.senderEmail)}" class="bg-dark-900 border border-white/10 p-3 rounded-xl flex items-center justify-between gap-2">
                 <div class="flex items-center space-x-2.5 min-w-0">
@@ -1166,44 +1347,6 @@ async function openProMessagingSettings() {
                 </div>
             </div>
         `).join('');
-
-        const bindAct = (cls, act) => {
-            reqContainer.querySelectorAll(cls).forEach(btn => {
-                btn.onclick = async () => {
-                    const peer = btn.getAttribute('data-req-email');
-                    const rid = btn.getAttribute('data-req-id');
-                    btn.disabled = true;
-                    await _proResolveRequestAction(act, rid, peer, myEmail);
-                    const row = reqContainer.querySelector(`[data-req-row="${CSS.escape(peer)}"]`);
-                    if (row) row.remove();
-                    if (!reqContainer.querySelector('[data-req-row]')) {
-                        reqContainer.innerHTML = `<p class="text-xs text-gray-500 text-center py-6 bg-dark-900 rounded-xl border border-white/5">No pending message requests.</p>`;
-                    }
-                    if (act === 'block') openProMessagingSettings();
-                };
-            });
-        };
-        bindAct('.pro-req-accept', 'accept');
-        bindAct('.pro-req-delete', 'delete');
-        bindAct('.pro-req-block', 'block');
-    };
-    renderReqRows();
-
-    // Blocked Users section with Unblock button
-    const blockedBox = document.getElementById('settBlockedUsersContainer');
-    const updatedBlockedSet = _proGetBlockedSet(myEmail);
-    if (updatedBlockedSet.size === 0) {
-        blockedBox.innerHTML = `<p class="text-xs text-gray-500 text-center py-4 bg-dark-900 rounded-xl border border-white/5">No blocked users.</p>`;
-    } else {
-        blockedBox.innerHTML = Array.from(updatedBlockedSet).map(email => `
-            <div class="bg-dark-900 border border-red-500/20 p-3 rounded-xl flex items-center justify-between gap-2">
-                <p class="text-xs font-bold text-white truncate">${_proEscapeHtml(email)}</p>
-                <button type="button" class="pro-unblock-btn bg-brand-cyan text-dark-950 font-black px-3 py-1.5 rounded-lg text-[11px] cursor-pointer shrink-0" data-unblock-email="${_proEscapeAttr(email)}">Unblock</button>
-            </div>
-        `).join('');
-        blockedBox.querySelectorAll('.pro-unblock-btn').forEach(btn => {
-            btn.onclick = () => proUnblockUser(btn.getAttribute('data-unblock-email'));
-        });
     }
 }
 
