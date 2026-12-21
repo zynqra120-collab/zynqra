@@ -22,6 +22,8 @@
     let _dirUnsub = null;
     let _outReqUnsub = null;
     let _inReqUnsub = null;
+    let _outReqUnsubV2 = null;
+    let _inReqUnsubV2 = null;
     let _followersUnsub = null;
     let _myFollowingUnsub = null;
     let _busyFollow = new Set();
@@ -317,9 +319,10 @@
     function _mergeFallbackCreators(baseMap) {
         const vids = Array.isArray(window.globalAllVideos) ? window.globalAllVideos : [];
         const posts = Array.isArray(window.globalAllPosts) ? window.globalAllPosts : [];
+        const me = _myEmail();
         const pushItem = (email, name, avatar, bio) => {
             const e = _norm(email);
-            if (!e || !e.includes('@')) return;
+            if (!e || !e.includes('@') || (me && e === me)) return;
             const existing = baseMap.get(e);
             const cachedFollowers = Number(localStorage.getItem(`zynqra_followers_${e}`) || 0);
             const displayName = _formatDisplayName(name, e);
@@ -338,15 +341,6 @@
                 });
             }
         };
-
-        try {
-            const saved = JSON.parse(localStorage.getItem('zynqra_saved_accounts') || '[]');
-            if (Array.isArray(saved)) {
-                saved.forEach(acc => {
-                    if (acc?.email) pushItem(acc.email, acc.name, acc.avatar, '');
-                });
-            }
-        } catch (e) {}
 
         vids.forEach(v => pushItem(
             v.uploaderEmail || v.userEmail || v.email,
@@ -507,7 +501,7 @@
 
         container.innerHTML = pendingList.map(r => {
             const from = _norm(r.fromEmail);
-            const reqId = _safeText(r.id || `${from}_${me}`);
+            const reqId = _safeText(r.id || [me, from].sort().join('_'));
             const name = _safeText(_formatDisplayName(r.fromName || r.senderName, from));
             const avatar = _safeImg(r.fromAvatar || r.senderAvatar, name);
             return `
@@ -516,7 +510,7 @@
                         <img src="${avatar}" class="w-10 h-10 rounded-full object-cover shrink-0">
                         <div class="min-w-0">
                             <p class="text-xs font-bold text-white truncate">${name}</p>
-                            <p class="text-[11px] text-gray-400 truncate">${_safeText(r.lastText || from)}</p>
+                            <p class="text-[11px] text-gray-400 truncate">${_safeText(r.lastText || 'Sent a request')}</p>
                         </div>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
@@ -596,7 +590,7 @@
         } catch (e) {}
     };
 
-    // Messenger Settings Request Actions: Accept / Delete / Block
+    // Messenger Settings Request Actions: Accept / Delete / Block (syncs BOTH message_requests & messageRequests)
     window.zynqraAcceptMessageRequest = async function (reqId, peerEmail) {
         const cleanPeer = _norm(peerEmail);
         const me = _myEmail();
@@ -622,6 +616,7 @@
                     acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
                 }, { merge: true }).catch(() => {})),
                 dbInst.collection('message_requests').doc(roomId).set({
+                    users: [me, cleanPeer],
                     status: 'accepted',
                     acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
                 }, { merge: true }).catch(() => {})
@@ -717,6 +712,8 @@
         const me = _myEmail();
         if (_outReqUnsub) { try { _outReqUnsub(); } catch (e) {} _outReqUnsub = null; }
         if (_inReqUnsub) { try { _inReqUnsub(); } catch (e) {} _inReqUnsub = null; }
+        if (_outReqUnsubV2) { try { _outReqUnsubV2(); } catch (e) {} _outReqUnsubV2 = null; }
+        if (_inReqUnsubV2) { try { _inReqUnsubV2(); } catch (e) {} _inReqUnsubV2 = null; }
         if (_followersUnsub) { try { _followersUnsub(); } catch (e) {} _followersUnsub = null; }
         if (_myFollowingUnsub) { try { _myFollowingUnsub(); } catch (e) {} _myFollowingUnsub = null; }
 
@@ -744,53 +741,65 @@
         };
 
         _outReqUnsub = dbInst.collection('messageRequests').where('fromEmail', '==', me).onSnapshot((snap) => {
-            const nextReq = new Set();
-            const nextAcc = new Set(_acceptedSet);
-            const nextBlk = new Set(_blockedSet);
             snap.forEach(d => {
                 const r = d.data() || {};
                 const peer = _norm(r.toEmail);
                 if (!peer || peer === me) return;
-                if (r.status === 'accepted') {
-                    nextAcc.add(peer);
-                    nextReq.delete(peer);
-                    nextBlk.delete(peer);
-                } else if (r.status === 'blocked') {
-                    nextBlk.add(peer);
-                    nextAcc.delete(peer);
-                    nextReq.delete(peer);
-                } else if (r.status === 'pending') {
-                    nextReq.add(peer);
-                }
+                if (r.status === 'accepted') { _acceptedSet.add(peer); _requestedSet.delete(peer); _blockedSet.delete(peer); }
+                else if (r.status === 'blocked') { _blockedSet.add(peer); _acceptedSet.delete(peer); _requestedSet.delete(peer); }
+                else if (r.status === 'pending') { _requestedSet.add(peer); }
             });
-            _requestedSet = nextReq;
-            _acceptedSet = nextAcc;
-            _blockedSet = nextBlk;
             applySnapshot();
         }, () => {});
 
         _inReqUnsub = dbInst.collection('messageRequests').where('toEmail', '==', me).onSnapshot((snap) => {
-            const nextAcc = new Set(_acceptedSet);
-            const nextBlk = new Set(_blockedSet);
             const nextInbox = new Map(_readInboxMap(me));
             snap.forEach(d => {
                 const r = d.data() || {};
                 const peer = _norm(r.fromEmail);
                 if (!peer || peer === me) return;
-                nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
-                if (r.status === 'accepted') {
-                    nextAcc.add(peer);
-                    nextBlk.delete(peer);
-                    _requestedSet.delete(peer);
-                } else if (r.status === 'blocked') {
-                    nextBlk.add(peer);
-                    nextAcc.delete(peer);
+                if (r.status === 'pending') {
+                    nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
+                } else {
+                    nextInbox.delete(peer);
                 }
+                if (r.status === 'accepted') { _acceptedSet.add(peer); _blockedSet.delete(peer); _requestedSet.delete(peer); }
+                else if (r.status === 'blocked') { _blockedSet.add(peer); _acceptedSet.delete(peer); }
             });
             _incomingRequestsMap = nextInbox;
             _writeInboxMap(me, nextInbox);
-            _acceptedSet = nextAcc;
-            _blockedSet = nextBlk;
+            applySnapshot();
+        }, () => {});
+
+        // Also listen to 08-messenger-pro.js collection: message_requests
+        _outReqUnsubV2 = dbInst.collection('message_requests').where('senderEmail', '==', me).onSnapshot((snap) => {
+            snap.forEach(d => {
+                const r = d.data() || {};
+                const peer = _norm(r.receiverEmail);
+                if (!peer || peer === me) return;
+                if (r.status === 'accepted') { _acceptedSet.add(peer); _requestedSet.delete(peer); _blockedSet.delete(peer); }
+                else if (r.status === 'blocked') { _blockedSet.add(peer); _acceptedSet.delete(peer); _requestedSet.delete(peer); }
+                else if (r.status === 'pending') { _requestedSet.add(peer); }
+            });
+            applySnapshot();
+        }, () => {});
+
+        _inReqUnsubV2 = dbInst.collection('message_requests').where('receiverEmail', '==', me).onSnapshot((snap) => {
+            const nextInbox = new Map(_readInboxMap(me));
+            snap.forEach(d => {
+                const r = d.data() || {};
+                const peer = _norm(r.senderEmail);
+                if (!peer || peer === me) return;
+                if (r.status === 'pending') {
+                    nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
+                } else {
+                    nextInbox.delete(peer);
+                }
+                if (r.status === 'accepted') { _acceptedSet.add(peer); _blockedSet.delete(peer); _requestedSet.delete(peer); }
+                else if (r.status === 'blocked') { _blockedSet.add(peer); _acceptedSet.delete(peer); }
+            });
+            _incomingRequestsMap = nextInbox;
+            _writeInboxMap(me, nextInbox);
             applySnapshot();
         }, () => {});
 
@@ -825,11 +834,13 @@
         if (!dbInst || !me) return;
 
         try {
-            const [followersOfMeSnap, myFollowingSnap, outReqSnap, inReqSnap] = await Promise.all([
+            const [followersOfMeSnap, myFollowingSnap, outReqSnap, inReqSnap, outV2, inV2] = await Promise.all([
                 dbInst.collection('users').doc(me).collection('followers').get().catch(() => null),
                 dbInst.collection('users').doc(me).collection('following').get().catch(() => null),
                 dbInst.collection('messageRequests').where('fromEmail', '==', me).get().catch(() => null),
-                dbInst.collection('messageRequests').where('toEmail', '==', me).get().catch(() => null)
+                dbInst.collection('messageRequests').where('toEmail', '==', me).get().catch(() => null),
+                dbInst.collection('message_requests').where('senderEmail', '==', me).get().catch(() => null),
+                dbInst.collection('message_requests').where('receiverEmail', '==', me).get().catch(() => null)
             ]);
             const fCount = followersOfMeSnap ? followersOfMeSnap.size : Number(localStorage.getItem(`zynqra_followers_${me}`) || 0);
             if (followersOfMeSnap) {
@@ -846,31 +857,40 @@
             }
             _emitFollowerSync(me, fCount, fgCount);
 
-            if (outReqSnap) {
-                const cloudReq = new Set();
-                outReqSnap.forEach(d => {
+            const nextInbox = new Map(_incomingRequestsMap);
+            const applyOut = (snap, isV2) => {
+                if (!snap) return;
+                snap.forEach(d => {
                     const r = d.data() || {};
-                    const peer = _norm(r.toEmail);
+                    const peer = _norm(isV2 ? r.receiverEmail : r.toEmail);
                     if (!peer || peer === me) return;
-                    if (r.status === 'accepted') _acceptedSet.add(peer);
-                    else if (r.status === 'blocked') _blockedSet.add(peer);
-                    else if (r.status === 'pending') cloudReq.add(peer);
+                    if (r.status === 'accepted') { _acceptedSet.add(peer); _requestedSet.delete(peer); _blockedSet.delete(peer); }
+                    else if (r.status === 'blocked') { _blockedSet.add(peer); _acceptedSet.delete(peer); _requestedSet.delete(peer); }
+                    else if (r.status === 'pending') { _requestedSet.add(peer); }
                 });
-                _requestedSet = cloudReq;
-            }
-            if (inReqSnap) {
-                const nextInbox = new Map(_incomingRequestsMap);
-                inReqSnap.forEach(d => {
+            };
+            const applyIn = (snap, isV2) => {
+                if (!snap) return;
+                snap.forEach(d => {
                     const r = d.data() || {};
-                    const peer = _norm(r.fromEmail);
+                    const peer = _norm(isV2 ? r.senderEmail : r.fromEmail);
                     if (!peer || peer === me) return;
-                    nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
-                    if (r.status === 'accepted') _acceptedSet.add(peer);
-                    else if (r.status === 'blocked') _blockedSet.add(peer);
+                    if (r.status === 'pending') {
+                        nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
+                    } else {
+                        nextInbox.delete(peer);
+                    }
+                    if (r.status === 'accepted') { _acceptedSet.add(peer); _blockedSet.delete(peer); _requestedSet.delete(peer); }
+                    else if (r.status === 'blocked') { _blockedSet.add(peer); _acceptedSet.delete(peer); }
                 });
-                _incomingRequestsMap = nextInbox;
-                _writeInboxMap(me, nextInbox);
-            }
+            };
+            applyOut(outReqSnap, false);
+            applyOut(outV2, true);
+            applyIn(inReqSnap, false);
+            applyIn(inV2, true);
+
+            _incomingRequestsMap = nextInbox;
+            _writeInboxMap(me, nextInbox);
             _writeAcceptedLocal(_acceptedSet);
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
@@ -1070,10 +1090,11 @@
 
         _dirUnsub = dbInst.collection('users').limit(150).onSnapshot(async (snap) => {
             const liveMap = new Map();
+            const me = _myEmail();
             snap.forEach(doc => {
                 const d = doc.data() || {};
                 const email = _norm(d.email || doc.id);
-                if (!email || !email.includes('@')) return;
+                if (!email || !email.includes('@') || (me && email === me)) return;
                 const name = _formatDisplayName(d.name, email);
                 const followersCount = Number(d.followersCount ?? d.subs ?? 0);
                 liveMap.set(email, {
@@ -1204,7 +1225,7 @@
         _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
 
         const reqPayload = {
-            id: `${me}_${cleanTarget}`,
+            id: [me, cleanTarget].sort().join('_'),
             fromEmail: me,
             toEmail: cleanTarget,
             fromName: _formatDisplayName(window.currentUser?.name, me),
@@ -1320,6 +1341,10 @@
     window.zynqraDirOpenMessenger = function (targetEmail, name, avatar) {
         const cleanTarget = _norm(targetEmail);
         const me = _myEmail();
+        if (_blockedSet.has(cleanTarget)) {
+            _toast('This user is blocked.', 'error');
+            return;
+        }
         if (cleanTarget && me && cleanTarget !== me && !_acceptedSet.has(cleanTarget) && !_incomingRequestsMap.has(cleanTarget)) {
             _toast('Confirm request in Messenger settings first.', 'error');
             return;
