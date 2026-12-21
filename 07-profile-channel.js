@@ -20,6 +20,101 @@ function _zynqraGetProfileDb() {
     return null;
 }
 
+function _zynqraNavigateSection(sectionName) {
+    const key = String(sectionName || '').toLowerCase().trim();
+    if (typeof switchPage === 'function') {
+        try {
+            switchPage(key);
+        } catch (e) {}
+    }
+
+    const pageIdMap = {
+        analytics: ['page-analytics', 'analyticsPage', 'section-analytics'],
+        monetization: ['page-monetization', 'monetizationPage', 'section-monetization'],
+        profile: ['page-profile', 'profilePage', 'section-profile'],
+        home: ['page-home', 'homePage', 'section-home'],
+        messenger: ['page-messenger', 'messengerPage', 'section-messenger']
+    };
+
+    const candidates = pageIdMap[key] || [];
+    let targetEl = null;
+    for (const id of candidates) {
+        const el = document.getElementById(id);
+        if (el) {
+            targetEl = el;
+            break;
+        }
+    }
+
+    if (targetEl) {
+        document.querySelectorAll('[id^="page-"]').forEach(p => {
+            if (p !== targetEl) p.classList.add('hidden');
+        });
+        targetEl.classList.remove('hidden');
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (key === 'analytics' && typeof window.loadAnalyticsPage === 'function') window.loadAnalyticsPage();
+        if (key === 'monetization' && typeof window.loadMonetizationPage === 'function') window.loadMonetizationPage();
+        return;
+    }
+
+    if (key === 'analytics' || key === 'monetization') {
+        _zynqraOpenCreatorToolModal(key);
+    }
+}
+
+function _zynqraOpenCreatorToolModal(mode) {
+    let modal = document.getElementById('zynqraCreatorToolModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'zynqraCreatorToolModal';
+        modal.className = 'fixed inset-0 z-[10005] bg-black/85 flex items-center justify-center p-4';
+        modal.innerHTML = `
+            <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3 text-white">
+                <div class="flex items-center justify-between">
+                    <h3 id="creatorToolTitle" class="font-extrabold text-base text-cyan-300">Creator Studio</h3>
+                    <button type="button" onclick="document.getElementById('zynqraCreatorToolModal').classList.add('hidden')" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
+                </div>
+                <div id="creatorToolBody" class="space-y-2 text-xs text-gray-300"></div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const activeUser = _zynqraResolveEffectiveProfileUser();
+    const cleanEmail = _zynqraNormEmail(activeUser?.email || '');
+    const vids = Array.isArray(globalAllVideos) ? globalAllVideos.filter(v => getVideoUploaderEmail(v) === cleanEmail) : [];
+    const totalViews = vids.reduce((sum, v) => sum + Number(v.views || 0), 0);
+    const totalLikes = vids.reduce((sum, v) => sum + Number(v.likes || 0), 0);
+    const followers = Number(localStorage.getItem(`zynqra_followers_${cleanEmail}`) || activeUser?.followersCount || 0);
+
+    const titleEl = document.getElementById('creatorToolTitle');
+    const bodyEl = document.getElementById('creatorToolBody');
+
+    if (mode === 'analytics') {
+        titleEl.textContent = 'Channel Analytics';
+        bodyEl.innerHTML = `
+            <div class="grid grid-cols-2 gap-2.5">
+                <div class="p-3 rounded-xl bg-white/5 border border-white/10"><p class="text-gray-400">Videos</p><p class="text-base font-extrabold text-white mt-0.5">${vids.length}</p></div>
+                <div class="p-3 rounded-xl bg-white/5 border border-white/10"><p class="text-gray-400">Followers</p><p class="text-base font-extrabold text-cyan-300 mt-0.5">${formatNumber(followers)}</p></div>
+                <div class="p-3 rounded-xl bg-white/5 border border-white/10"><p class="text-gray-400">Total Views</p><p class="text-base font-extrabold text-emerald-300 mt-0.5">${formatNumber(totalViews)}</p></div>
+                <div class="p-3 rounded-xl bg-white/5 border border-white/10"><p class="text-gray-400">Total Likes</p><p class="text-base font-extrabold text-amber-300 mt-0.5">${formatNumber(totalLikes)}</p></div>
+            </div>
+        `;
+    } else {
+        titleEl.textContent = 'Monetization Overview';
+        bodyEl.innerHTML = `
+            <div class="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                <p class="font-bold text-white">Creator Earnings & Private Courses</p>
+                <p>Account: <span class="text-cyan-300">${sanitizeHTML(cleanEmail || 'Signed in')}</span></p>
+                <p>Eligible Views: <span class="text-emerald-300 font-bold">${formatNumber(totalViews)}</span></p>
+                <p class="text-[11px] text-gray-400">Tip: Create private courses from the Course button and share invite links directly in Messenger.</p>
+            </div>
+        `;
+    }
+
+    modal.classList.remove('hidden');
+}
+
 function _zynqraResolveEffectiveProfileUser() {
     const authUser = _zynqraGetProfileAuth()?.currentUser;
     if (!authUser || !authUser.email) {
@@ -111,6 +206,22 @@ function _zynqraEmitFollowerEvent(email, followersCount, followingCount) {
     } catch (e) {}
 }
 
+async function _zynqraUploadMediaIfPossible(file, folder = 'channels') {
+    if (!file) return '';
+    try {
+        if (typeof window.uploadFileToR2 === 'function') {
+            const uploaded = await window.uploadFileToR2(file, folder);
+            if (uploaded) return uploaded;
+        }
+    } catch (e) {}
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+    });
+}
+
 window.triggerGoogleLogin = window.triggerGoogleLogin || async function () {
     try {
         if (typeof window.openZynqraAuthModal === 'function') {
@@ -169,8 +280,11 @@ function renderAdminRestrictionBanner(container, userData) {
 }
 
 // =========================================================================
-// EDIT CHANNEL PROFILE (NAME, BIO, BANNER)
+// EDIT CHANNEL PROFILE (AVATAR, BANNER, NAME, BIO)
 // =========================================================================
+let _pendingAvatarUploadData = '';
+let _pendingBannerUploadData = '';
+
 function _zynqraEnsureEditProfileModal() {
     if (document.getElementById('zynqraEditChannelModal')) return;
     const modal = document.createElement('div');
@@ -182,6 +296,18 @@ function _zynqraEnsureEditProfileModal() {
                 <h3 class="font-extrabold text-base text-cyan-300">Edit Channel Profile</h3>
                 <button type="button" onclick="closeEditChannelModal()" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
             </div>
+
+            <div class="flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/10">
+                <img id="editChannelAvatarPreview" src="" class="w-14 h-14 rounded-full object-cover border border-cyan-400/50 bg-black shrink-0">
+                <div class="flex-1 min-w-0">
+                    <p class="text-xs font-bold text-white">Profile Avatar</p>
+                    <label class="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-400 text-black text-[11px] font-extrabold cursor-pointer">
+                        <i class="fa-solid fa-user-pen"></i> Choose Avatar
+                        <input id="editChannelAvatarFile" type="file" accept="image/*" class="hidden">
+                    </label>
+                </div>
+            </div>
+
             <div>
                 <label class="text-[11px] text-gray-400">Channel Name</label>
                 <input id="editChannelNameInput" type="text" maxlength="80" class="w-full mt-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400">
@@ -197,6 +323,7 @@ function _zynqraEnsureEditProfileModal() {
                     <i class="fa-solid fa-image text-cyan-300"></i> Upload Banner Image
                     <input id="editChannelBannerFile" type="file" accept="image/*" class="hidden">
                 </label>
+                <img id="editChannelBannerPreview" src="" class="w-full aspect-video object-cover rounded-xl mt-2 border border-white/10 hidden">
             </div>
             <div class="flex items-center justify-end gap-2 pt-2">
                 <button type="button" onclick="closeEditChannelModal()" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">Cancel</button>
@@ -206,23 +333,34 @@ function _zynqraEnsureEditProfileModal() {
     `;
     document.body.appendChild(modal);
 
-    const fileInp = document.getElementById('editChannelBannerFile');
-    if (fileInp) {
-        fileInp.addEventListener('change', (e) => {
+    const avatarFileInp = document.getElementById('editChannelAvatarFile');
+    if (avatarFileInp) {
+        avatarFileInp.addEventListener('change', async (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
-            if (file.size > 1.5 * 1024 * 1024) {
-                if (typeof showToast === 'function') showToast('Banner image must be under 1.5MB or use a URL.', 'error');
-                return;
+            const uploadedUrl = await _zynqraUploadMediaIfPossible(file, 'avatars');
+            if (!uploadedUrl) return;
+            _pendingAvatarUploadData = uploadedUrl;
+            const prev = document.getElementById('editChannelAvatarPreview');
+            if (prev) prev.src = uploadedUrl;
+        });
+    }
+
+    const bannerFileInp = document.getElementById('editChannelBannerFile');
+    if (bannerFileInp) {
+        bannerFileInp.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const uploadedUrl = await _zynqraUploadMediaIfPossible(file, 'banners');
+            if (!uploadedUrl) return;
+            _pendingBannerUploadData = uploadedUrl;
+            const urlInp = document.getElementById('editChannelBannerInput');
+            const prev = document.getElementById('editChannelBannerPreview');
+            if (urlInp) urlInp.value = uploadedUrl;
+            if (prev) {
+                prev.src = uploadedUrl;
+                prev.classList.remove('hidden');
             }
-            const reader = new FileReader();
-            reader.onload = () => {
-                const urlInp = document.getElementById('editChannelBannerInput');
-                if (urlInp && typeof reader.result === 'string') {
-                    urlInp.value = reader.result;
-                }
-            };
-            reader.readAsDataURL(file);
         });
     }
 }
@@ -234,9 +372,18 @@ window.openEditChannelModal = function () {
         return;
     }
     _zynqraEnsureEditProfileModal();
+    _pendingAvatarUploadData = '';
+    _pendingBannerUploadData = '';
     document.getElementById('editChannelNameInput').value = activeUser.name || '';
     document.getElementById('editChannelBioInput').value = activeUser.bio || '';
     document.getElementById('editChannelBannerInput').value = activeUser.banner || '';
+    const avPrev = document.getElementById('editChannelAvatarPreview');
+    if (avPrev) avPrev.src = activeUser.avatar || '';
+    const banPrev = document.getElementById('editChannelBannerPreview');
+    if (banPrev && activeUser.banner) {
+        banPrev.src = activeUser.banner;
+        banPrev.classList.remove('hidden');
+    }
     document.getElementById('zynqraEditChannelModal').classList.remove('hidden');
 };
 
@@ -250,31 +397,39 @@ window.saveEditedChannelProfile = async function () {
     const cleanEmail = _zynqraNormEmail(activeUser.email);
     const name = sanitizeHTML((document.getElementById('editChannelNameInput')?.value || '').trim()) || cleanEmail.split('@')[0];
     const bio = sanitizeHTML((document.getElementById('editChannelBioInput')?.value || '').trim());
-    const rawBanner = (document.getElementById('editChannelBannerInput')?.value || '').trim();
+    const rawBanner = (_pendingBannerUploadData || document.getElementById('editChannelBannerInput')?.value || '').trim();
     const banner = rawBanner.startsWith('data:image/')
         ? rawBanner
         : safeUrl(rawBanner, 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop');
 
+    const rawAvatar = (_pendingAvatarUploadData || activeUser.avatar || '').trim();
+    const avatar = rawAvatar.startsWith('data:image/')
+        ? rawAvatar
+        : safeUrl(rawAvatar, `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=0f172a&color=00f2fe`);
+
     localStorage.setItem(`zynqra_name_${cleanEmail}`, name);
     localStorage.setItem(`zynqra_bio_${cleanEmail}`, bio);
     localStorage.setItem(`zynqra_banner_${cleanEmail}`, banner);
+    localStorage.setItem(`zynqra_avatar_${cleanEmail}`, avatar);
 
-    currentUser = { ...activeUser, name, bio, banner };
+    currentUser = { ...activeUser, name, bio, banner, avatar };
     window.currentUser = currentUser;
 
     const dbInst = _zynqraGetProfileDb();
     if (dbInst) {
-        const firestoreBanner = banner.startsWith('data:image/') ? (activeUser.banner || '') : banner;
+        const firestoreBanner = banner.startsWith('data:image/') ? '' : banner;
+        const firestoreAvatar = avatar.startsWith('data:image/') ? '' : avatar;
         await dbInst.collection('users').doc(cleanEmail).set({
             name,
             bio,
             ...(firestoreBanner ? { banner: firestoreBanner } : {}),
+            ...(firestoreAvatar ? { avatar: firestoreAvatar } : {}),
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true }).catch(() => {});
     }
 
     if (typeof window.syncProfileAvatarEverywhere === 'function') {
-        window.syncProfileAvatarEverywhere(currentUser.avatar, name);
+        window.syncProfileAvatarEverywhere(avatar, name);
     }
     if (typeof showToast === 'function') showToast('Channel profile updated!', 'success');
     closeEditChannelModal();
@@ -282,7 +437,72 @@ window.saveEditedChannelProfile = async function () {
 };
 
 // =========================================================================
-// PRIVATE COURSES (16:9 BANNER, CREATE/CUSTOMIZE, INVITE LINK & APPROVAL)
+// COURSE NOTIFICATIONS & APPROVAL DRAWER
+// =========================================================================
+window.openCourseRequestsNotificationsModal = async function () {
+    const activeUser = _zynqraResolveEffectiveProfileUser();
+    const dbInst = _zynqraGetProfileDb();
+    if (!activeUser) {
+        triggerGoogleLogin();
+        return;
+    }
+
+    let modal = document.getElementById('zynqraCourseNotifModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'zynqraCourseNotifModal';
+        modal.className = 'fixed inset-0 z-[10004] bg-black/85 flex items-center justify-center p-4';
+        modal.innerHTML = `
+            <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3 text-white">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-extrabold text-base text-amber-300"><i class="fa-solid fa-bell mr-1.5"></i>Course Join Notifications</h3>
+                    <button type="button" onclick="document.getElementById('zynqraCourseNotifModal').classList.add('hidden')" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
+                </div>
+                <div id="courseNotifList" class="space-y-2 max-h-80 overflow-y-auto text-xs"></div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const listEl = document.getElementById('courseNotifList');
+    listEl.innerHTML = '<p class="text-gray-400 text-center py-4">Loading requests...</p>';
+    modal.classList.remove('hidden');
+
+    if (!dbInst) {
+        listEl.innerHTML = '<p class="text-gray-500 text-center py-4">Database unavailable.</p>';
+        return;
+    }
+
+    try {
+        const myEmail = _zynqraNormEmail(activeUser.email);
+        const snap = await dbInst.collection('courseEnrollments').where('ownerEmail', '==', myEmail).get();
+        if (snap.empty) {
+            listEl.innerHTML = '<p class="text-gray-500 text-center py-6">No course join requests yet.</p>';
+            return;
+        }
+        listEl.innerHTML = snap.docs.map(d => {
+            const r = d.data() || {};
+            const isApproved = r.status === 'approved';
+            return `
+                <div class="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <p class="font-bold text-white truncate">${sanitizeHTML(r.courseTitle || 'Private Course')}</p>
+                        <p class="text-[11px] text-gray-400 truncate">${sanitizeHTML(r.buyerEmail || '')} • ${Number(r.price || 0)} BDT</p>
+                    </div>
+                    ${isApproved
+                        ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-[10px] font-bold shrink-0">Approved</span>'
+                        : `<button type="button" onclick="approveCourseBuyer('${escapeAttr(d.id)}', '${escapeAttr(r.courseId || '')}')" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Approve</button>`
+                    }
+                </div>
+            `;
+        }).join('');
+    } catch (e) {
+        listEl.innerHTML = '<p class="text-red-400 text-center py-4">Could not load requests.</p>';
+    }
+};
+
+// =========================================================================
+// PRIVATE COURSES (16:9 BANNER, CREATE/CUSTOMIZE, UPLOAD VIDEO, INVITE LINK & APPROVAL)
 // =========================================================================
 function _zynqraEnsureCourseModals() {
     if (!document.getElementById('zynqraCourseCustomizeModal')) {
@@ -315,7 +535,13 @@ function _zynqraEnsureCourseModals() {
                     <textarea id="editCourseDesc" rows="2" class="w-full mt-1 px-3 py-2 rounded-lg bg-black/60 border border-white/15 text-xs text-white"></textarea>
                 </div>
                 <div class="border-t border-white/10 pt-2.5 space-y-2">
-                    <p class="text-xs font-bold text-white">Lessons</p>
+                    <div class="flex items-center justify-between">
+                        <p class="text-xs font-bold text-white">Lessons & Course Videos</p>
+                        <label class="px-2.5 py-1 rounded-lg bg-cyan-400/20 text-cyan-300 text-[11px] font-bold cursor-pointer">
+                            <i class="fa-solid fa-upload mr-1"></i> Upload Video
+                            <input id="courseVideoFileInput" type="file" accept="video/*" class="hidden">
+                        </label>
+                    </div>
                     <div id="editCourseLessonsList" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
                     <div class="flex gap-2">
                         <input id="newLessonTitle" type="text" placeholder="Lesson title" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs">
@@ -324,10 +550,15 @@ function _zynqraEnsureCourseModals() {
                     </div>
                 </div>
                 <div id="courseEnrollRequestsBox" class="border-t border-white/10 pt-2.5 space-y-1.5"></div>
-                <div class="flex items-center justify-between pt-2">
-                    <button type="button" onclick="copyCourseInviteLinkFromModal()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer">
-                        <i class="fa-solid fa-link mr-1"></i> Copy Invite Link
-                    </button>
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <div class="flex gap-2">
+                        <button type="button" onclick="copyCourseInviteLinkFromModal()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer">
+                            <i class="fa-solid fa-link mr-1"></i> Copy Link
+                        </button>
+                        <button type="button" onclick="shareCourseLinkToMessenger()" class="px-3 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-xs font-bold cursor-pointer">
+                            <i class="fa-solid fa-paper-plane mr-1"></i> Messenger
+                        </button>
+                    </div>
                     <button type="button" onclick="saveCourseCustomization()" class="px-5 py-2 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
                         Save Course
                     </button>
@@ -335,6 +566,22 @@ function _zynqraEnsureCourseModals() {
             </div>
         `;
         document.body.appendChild(el);
+
+        const vidInp = document.getElementById('courseVideoFileInput');
+        if (vidInp) {
+            vidInp.addEventListener('change', async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                if (typeof showToast === 'function') showToast('Uploading course video...', 'success');
+                const url = await _zynqraUploadMediaIfPossible(file, 'courses');
+                if (url) {
+                    const title = (document.getElementById('newLessonTitle')?.value || '').trim() || file.name.replace(/\.[^/.]+$/, '');
+                    _draftCourseLessons.push({ title, urlOrNote: url });
+                    renderDraftLessonsUI();
+                    if (typeof showToast === 'function') showToast('Video added to course!', 'success');
+                }
+            });
+        }
     }
 
     if (!document.getElementById('zynqraCourseViewerModal')) {
@@ -401,6 +648,16 @@ window.copyCourseInviteLinkFromModal = async function () {
     } catch (e) {
         prompt('Copy course link:', _activeCourseInviteLink);
     }
+};
+
+window.shareCourseLinkToMessenger = async function () {
+    if (!_activeCourseInviteLink) return;
+    try {
+        await navigator.clipboard.writeText(_activeCourseInviteLink);
+    } catch (e) {}
+    closeCourseCustomizeModal();
+    _zynqraNavigateSection('messenger');
+    if (typeof showToast === 'function') showToast('Course link copied! Paste in any Messenger chat.', 'success');
 };
 
 window.openCreatePrivateCourseModal = function () {
@@ -545,7 +802,11 @@ window.approveCourseBuyer = async function (enrollId, courseId) {
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
     }).catch(() => {});
     if (typeof showToast === 'function') showToast('Buyer approved!', 'success');
-    openCourseCustomizeModal(courseId);
+    if (document.getElementById('zynqraCourseNotifModal') && !document.getElementById('zynqraCourseNotifModal').classList.contains('hidden')) {
+        openCourseRequestsNotificationsModal();
+    } else if (courseId) {
+        openCourseCustomizeModal(courseId);
+    }
 };
 
 window.requestJoinPrivateCourse = async function (courseId) {
@@ -619,9 +880,12 @@ function openCourseViewerModal(course) {
     const lessons = Array.isArray(course.lessons) ? course.lessons : [];
     list.innerHTML = lessons.length
         ? lessons.map((l, i) => `
-            <div class="p-3 rounded-xl bg-white/5 border border-white/10">
+            <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
                 <p class="text-xs font-bold text-cyan-300">${i + 1}. ${sanitizeHTML(l.title || 'Lesson')}</p>
-                <p class="text-xs text-gray-300 mt-1 break-all">${sanitizeHTML(l.urlOrNote || '')}</p>
+                ${/^https?:\/\//i.test(l.urlOrNote || '') && /\.(mp4|webm|ogg)(\?|$)/i.test(l.urlOrNote || '')
+                    ? `<video src="${escapeAttr(l.urlOrNote)}" controls class="w-full rounded-lg bg-black max-h-48"></video>`
+                    : `<p class="text-xs text-gray-300 break-all">${sanitizeHTML(l.urlOrNote || '')}</p>`
+                }
             </div>
         `).join('')
         : '<p class="text-xs text-gray-400">No lessons added yet.</p>';
@@ -677,7 +941,7 @@ async function renderCoursesTabPanel(panel, cleanEmail, isOwnProfile) {
                         ${isOwner ? `
                             <div class="flex flex-wrap gap-2 pt-1">
                                 <button type="button" onclick="openCourseCustomizeModal('${escapeAttr(cid)}')" class="px-3 py-1.5 rounded-lg bg-cyan-400 text-black font-bold text-[11px] cursor-pointer">
-                                    <i class="fa-solid fa-sliders mr-1"></i> Customize / Requests
+                                    <i class="fa-solid fa-sliders mr-1"></i> Customize / Upload
                                 </button>
                                 <button type="button" onclick="navigator.clipboard.writeText('${escapeAttr(inviteLink)}').then(()=>showToast('Invite link copied!','success'))" class="px-3 py-1.5 rounded-lg bg-white/10 text-white font-bold text-[11px] cursor-pointer">
                                     Copy Link
@@ -856,7 +1120,12 @@ function loadUserProfile() {
             </div>
             <div class="px-4 pt-3 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 bg-[#0f0f0f]">
                 <div class="flex items-center space-x-3.5">
-                    <img src="${escapeAttr(displayAvatar)}" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-emerald-400 -mt-8 sm:-mt-10 bg-dark-900 shadow-xl">
+                    <button type="button" onclick="openEditChannelModal()" class="relative -mt-8 sm:-mt-10 shrink-0 cursor-pointer group">
+                        <img src="${escapeAttr(displayAvatar)}" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-emerald-400 bg-dark-900 shadow-xl">
+                        <span class="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-cyan-400 text-black flex items-center justify-center text-[10px] shadow">
+                            <i class="fa-solid fa-camera"></i>
+                        </span>
+                    </button>
                     <div>
                         <h2 class="text-white font-extrabold text-lg sm:text-xl flex items-center gap-1.5">
                             <span>${sanitizeHTML(displayName)}</span>
@@ -876,16 +1145,16 @@ function loadUserProfile() {
                     <button type="button" onclick="openEditChannelModal()" class="px-4 py-2 rounded-full bg-white/15 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">
                         <i class="fa-solid fa-pen mr-1"></i> Edit Profile
                     </button>
-                    <button type="button" onclick="switchPage('upload')" class="px-4 py-2 rounded-full bg-cyan-400 text-black font-bold text-xs cursor-pointer">
-                        <i class="fa-solid fa-plus mr-1"></i> Create
-                    </button>
-                    <button type="button" onclick="openCreatePrivateCourseModal()" class="px-4 py-2 rounded-full bg-emerald-400/20 border border-emerald-400/50 text-emerald-300 font-bold text-xs cursor-pointer">
+                    <button type="button" onclick="openCreatePrivateCourseModal()" class="px-4 py-2 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
                         <i class="fa-solid fa-graduation-cap mr-1"></i> Course
                     </button>
-                    <button type="button" onclick="switchPage('analytics')" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" onclick="openCourseRequestsNotificationsModal()" class="px-4 py-2 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-xs cursor-pointer">
+                        <i class="fa-solid fa-bell mr-1"></i> Notifications
+                    </button>
+                    <button type="button" onclick="_zynqraNavigateSection('analytics')" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
                         Analytics
                     </button>
-                    <button type="button" onclick="switchPage('monetization')" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" onclick="_zynqraNavigateSection('monetization')" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
                         Monetization
                     </button>
                 </div>
@@ -937,11 +1206,11 @@ async function openExternalProfileByEmail(targetEmail) {
 
     const activeUser = _zynqraResolveEffectiveProfileUser();
     if (activeUser && _zynqraNormEmail(activeUser.email) === cleanEmail) {
-        switchPage('profile');
+        _zynqraNavigateSection('profile');
         return;
     }
 
-    switchPage('external-profile');
+    _zynqraNavigateSection('external-profile');
     const page = document.getElementById('page-external-profile');
     if (!page) return;
 
@@ -970,7 +1239,7 @@ async function openExternalProfileByEmail(targetEmail) {
             <div class="w-full pb-24">
                 <div class="relative w-full h-36 sm:h-48 bg-dark-800 overflow-hidden">
                     <img src="${escapeAttr(safeUrl(userData.banner, 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop'))}" class="w-full h-full object-cover">
-                    <button type="button" onclick="switchPage('home')" class="absolute top-3 left-3 bg-black/70 text-white text-xs font-bold px-3 py-1.5 rounded-full cursor-pointer">
+                    <button type="button" onclick="_zynqraNavigateSection('home')" class="absolute top-3 left-3 bg-black/70 text-white text-xs font-bold px-3 py-1.5 rounded-full cursor-pointer">
                         <i class="fa-solid fa-arrow-left mr-1"></i> Back
                     </button>
                 </div>
