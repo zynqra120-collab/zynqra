@@ -34,6 +34,14 @@
         return String(email || '').toLowerCase().trim();
     }
 
+    function _formatDisplayName(name, fallbackEmail) {
+        const raw = String(name || fallbackEmail || 'Creator').trim();
+        const base = raw.includes('@') ? raw.split('@')[0] : raw;
+        const cleaned = base.replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!cleaned) return 'Creator';
+        return cleaned.replace(/\b([a-zA-Z])/g, (m) => m.toUpperCase());
+    }
+
     function _getDb() {
         if (typeof db !== 'undefined' && db) return db;
         if (window.db) return window.db;
@@ -62,7 +70,7 @@
     }
 
     function _safeImg(url, name) {
-        const fb = `https://ui-avatars.com/api/?name=${encodeURIComponent(name || 'Creator')}&background=0f172a&color=00f2fe`;
+        const fb = `https://ui-avatars.com/api/?name=${encodeURIComponent(_formatDisplayName(name, 'Creator'))}&background=0f172a&color=00f2fe`;
         return typeof safeUrl === 'function' ? safeUrl(url, fb) : (url || fb);
     }
 
@@ -106,8 +114,8 @@
             const list = Array.isArray(raw?.[who]) ? raw[who] : [];
             const map = new Map();
             list.forEach(item => {
-                const from = _norm(item?.fromEmail);
-                if (from) map.set(from, item);
+                const from = _norm(item?.fromEmail || item?.senderEmail);
+                if (from && from !== who) map.set(from, { ...item, fromEmail: from });
             });
             return map;
         } catch (e) {
@@ -314,12 +322,13 @@
             if (!e || !e.includes('@')) return;
             const existing = baseMap.get(e);
             const cachedFollowers = Number(localStorage.getItem(`zynqra_followers_${e}`) || 0);
+            const displayName = _formatDisplayName(name, e);
             if (!existing) {
                 baseMap.set(e, {
                     email: e,
-                    name: name || e.split('@')[0],
+                    name: displayName,
                     handle: '@' + e.split('@')[0],
-                    avatar: _safeImg(avatar, name || e.split('@')[0]),
+                    avatar: _safeImg(avatar, displayName),
                     banner: _safeBanner(localStorage.getItem(`zynqra_banner_${e}`)),
                     bio: bio || 'Zynqra Creator',
                     followersCount: cachedFollowers,
@@ -329,17 +338,6 @@
                 });
             }
         };
-
-        const authUser = _getAuth()?.currentUser;
-        if (authUser?.email) {
-            const ae = _norm(authUser.email);
-            pushItem(
-                ae,
-                window.currentUser?.name || authUser.displayName || localStorage.getItem(`zynqra_name_${ae}`) || ae.split('@')[0],
-                window.currentUser?.avatar || localStorage.getItem(`zynqra_avatar_${ae}`) || authUser.photoURL,
-                window.currentUser?.bio || 'Zynqra Creator'
-            );
-        }
 
         try {
             const saved = JSON.parse(localStorage.getItem('zynqra_saved_accounts') || '[]');
@@ -368,11 +366,13 @@
         const clean = _norm(email);
         const found = _creatorsCache.find(u => _norm(u.email) === clean);
         if (found) return found;
+        const rawName = localStorage.getItem(`zynqra_name_${clean}`) || clean.split('@')[0] || 'Creator';
+        const displayName = _formatDisplayName(rawName, clean);
         return {
             email: clean,
-            name: localStorage.getItem(`zynqra_name_${clean}`) || clean.split('@')[0] || 'Creator',
+            name: displayName,
             handle: '@' + (clean.split('@')[0] || 'creator'),
-            avatar: _safeImg(localStorage.getItem(`zynqra_avatar_${clean}`), clean.split('@')[0]),
+            avatar: _safeImg(localStorage.getItem(`zynqra_avatar_${clean}`), displayName),
             banner: _safeBanner(localStorage.getItem(`zynqra_banner_${clean}`)),
             bio: localStorage.getItem(`zynqra_bio_${clean}`) || 'Zynqra Creator',
             followersCount: Number(localStorage.getItem(`zynqra_followers_${clean}`) || 0),
@@ -414,10 +414,11 @@
             ? 'bg-white/15 text-white border border-white/15'
             : (followsMe ? 'bg-cyan-400 text-black' : 'bg-white text-black');
 
+        const safeName = _safeText(_formatDisplayName(userObj.name, clean));
         const msgActionHtml = isBlocked
             ? `<span class="px-4 py-2 rounded-full bg-red-500/20 text-red-300 border border-red-500/40 font-bold text-xs">Blocked</span>`
             : isAccepted
-                ? `<button type="button" data-msg-email="${clean}" data-msg-name="${_safeText(userObj.name)}" data-msg-avatar="${_safeImg(userObj.avatar, userObj.name)}" class="px-4 py-2 rounded-full bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">
+                ? `<button type="button" data-msg-email="${clean}" data-msg-name="${safeName}" data-msg-avatar="${_safeImg(userObj.avatar, safeName)}" class="px-4 py-2 rounded-full bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">
                        <i class="fa-solid fa-comment-dots mr-1"></i>Messenger
                    </button>`
                 : `<button type="button" data-req-email="${clean}" class="px-4 py-2 rounded-full ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-400 text-black'} font-bold text-xs cursor-pointer">
@@ -425,8 +426,7 @@
                    </button>`;
 
         const bannerUrl = _safeBanner(userObj.banner);
-        const avatarUrl = _safeImg(userObj.avatar, userObj.name);
-        const safeName = _safeText(userObj.name || clean.split('@')[0]);
+        const avatarUrl = _safeImg(userObj.avatar, safeName);
 
         page.innerHTML = `
             <div class="w-full pb-24">
@@ -486,51 +486,47 @@
     function _renderPendingRequestsIntoSettingsDom() {
         const me = _myEmail();
         if (!me) return;
+        const container = document.getElementById('settPendingRequestsContainer');
+        if (!container) return;
+
         const inboxMap = _incomingRequestsMap.size ? _incomingRequestsMap : _readInboxMap(me);
-        const pendingList = Array.from(inboxMap.values()).filter(r => r && r.status === 'pending');
-
-        const candidates = Array.from(document.querySelectorAll('section, div')).filter(el => {
-            const t = (el.textContent || '');
-            return /PENDING MESSAGE REQUESTS/i.test(t) && el.children.length <= 4;
+        const dedup = new Map();
+        inboxMap.forEach((r, key) => {
+            const from = _norm(r?.fromEmail || key);
+            if (!from || from === me) return;
+            if (r?.status === 'pending' && !_blockedSet.has(from) && !_acceptedSet.has(from)) {
+                dedup.set(from, { ...r, fromEmail: from });
+            }
         });
+        const pendingList = Array.from(dedup.values());
 
-        candidates.forEach(box => {
-            let listHost = box.querySelector('[data-zynqra-pending-list]');
-            if (!listHost) {
-                listHost = document.createElement('div');
-                listHost.setAttribute('data-zynqra-pending-list', '1');
-                listHost.className = 'space-y-2.5 mt-3';
-                const emptyHint = Array.from(box.children).find(c => /পেন্ডিং মেসেজ রিকোয়েস্ট নেই|no pending/i.test(c.textContent || ''));
-                if (emptyHint) emptyHint.replaceWith(listHost);
-                else box.appendChild(listHost);
-            }
-            if (!pendingList.length) {
-                listHost.innerHTML = `<div class="rounded-xl bg-white/5 border border-white/10 p-4 text-center text-xs text-gray-400">কোনো পেন্ডিং মেসেজ রিকোয়েস্ট নেই।</div>`;
-                return;
-            }
-            listHost.innerHTML = pendingList.map(r => {
-                const from = _norm(r.fromEmail);
-                const reqId = _safeText(r.id || `${from}_${me}`);
-                const name = _safeText(r.fromName || from.split('@')[0]);
-                const avatar = _safeImg(r.fromAvatar, name);
-                return `
-                    <div class="flex items-center justify-between gap-3 rounded-xl bg-[#121824] border border-white/10 p-3">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                            <img src="${avatar}" class="w-10 h-10 rounded-full object-cover shrink-0">
-                            <div class="min-w-0">
-                                <p class="text-xs font-bold text-white truncate">${name}</p>
-                                <p class="text-[11px] text-gray-400 truncate">${_safeText(from)}</p>
-                            </div>
-                        </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                            <button type="button" onclick="window.zynqraAcceptMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer">Accept</button>
-                            <button type="button" onclick="window.zynqraDeleteMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-white/10 text-gray-200 text-[11px] font-bold cursor-pointer">Delete</button>
-                            <button type="button" onclick="window.zynqraBlockMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-red-500/20 text-red-300 text-[11px] font-bold cursor-pointer">Block</button>
+        if (!pendingList.length) {
+            container.innerHTML = `<div class="rounded-xl bg-white/5 border border-white/10 p-4 text-center text-xs text-gray-400">কোনো পেন্ডিং মেসেজ রিকোয়েস্ট নেই।</div>`;
+            return;
+        }
+
+        container.innerHTML = pendingList.map(r => {
+            const from = _norm(r.fromEmail);
+            const reqId = _safeText(r.id || `${from}_${me}`);
+            const name = _safeText(_formatDisplayName(r.fromName || r.senderName, from));
+            const avatar = _safeImg(r.fromAvatar || r.senderAvatar, name);
+            return `
+                <div class="flex items-center justify-between gap-3 rounded-xl bg-[#121824] border border-white/10 p-3">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <img src="${avatar}" class="w-10 h-10 rounded-full object-cover shrink-0">
+                        <div class="min-w-0">
+                            <p class="text-xs font-bold text-white truncate">${name}</p>
+                            <p class="text-[11px] text-gray-400 truncate">${_safeText(r.lastText || from)}</p>
                         </div>
                     </div>
-                `;
-            }).join('');
-        });
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="window.zynqraAcceptMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer">Accept</button>
+                        <button type="button" onclick="window.zynqraDeleteMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-white/10 text-gray-200 text-[11px] font-bold cursor-pointer">Delete</button>
+                        <button type="button" onclick="window.zynqraBlockMessageRequest('${reqId}','${from}')" class="px-2.5 py-1.5 rounded-lg bg-red-500/20 text-red-300 text-[11px] font-bold cursor-pointer">Block</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
     }
 
     window.closeExternalProfileOverlay = function () {
@@ -575,11 +571,12 @@
                 const d = uDoc.data() || {};
                 const fCount = fSnap ? fSnap.size : Number(d.followersCount ?? d.subs ?? userObj.followersCount ?? 0);
                 const fgCount = fgSnap ? fgSnap.size : Number(d.followingCount ?? userObj.followingCount ?? 0);
+                const dispName = _formatDisplayName(d.name || userObj.name, clean);
                 userObj = {
                     email: clean,
-                    name: d.name || userObj.name,
+                    name: dispName,
                     handle: d.handle || '@' + clean.split('@')[0],
-                    avatar: _safeImg(d.avatar, d.name || userObj.name),
+                    avatar: _safeImg(d.avatar, dispName),
                     banner: _safeBanner(d.banner || userObj.banner),
                     bio: d.bio || userObj.bio || '',
                     followersCount: fCount,
@@ -612,32 +609,28 @@
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
             const inbox = _readInboxMap(me);
-            if (inbox.has(cleanPeer)) {
-                inbox.set(cleanPeer, { ...inbox.get(cleanPeer), status: 'accepted' });
-                _incomingRequestsMap = inbox;
-                _writeInboxMap(me, inbox);
-            }
+            inbox.delete(cleanPeer);
+            _incomingRequestsMap = inbox;
+            _writeInboxMap(me, inbox);
         }
-        if (dbInst) {
-            const targetId = reqId || (cleanPeer && me ? `${cleanPeer}_${me}` : '');
-            if (targetId) {
-                await dbInst.collection('messageRequests').doc(targetId).set({
+        if (dbInst && me && cleanPeer) {
+            const roomId = [me, cleanPeer].sort().join('_');
+            const ids = [reqId, `${cleanPeer}_${me}`, `${me}_${cleanPeer}`].filter(Boolean);
+            await Promise.all([
+                ...ids.map(id => dbInst.collection('messageRequests').doc(id).set({
                     status: 'accepted',
                     acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
-                }, { merge: true }).catch(() => {});
-            }
-            if (me && cleanPeer) {
-                await dbInst.collection('messageRequests').doc(`${me}_${cleanPeer}`).set({
-                    fromEmail: me,
-                    toEmail: cleanPeer,
+                }, { merge: true }).catch(() => {})),
+                dbInst.collection('message_requests').doc(roomId).set({
                     status: 'accepted',
                     acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
-                }, { merge: true }).catch(() => {});
-            }
+                }, { merge: true }).catch(() => {})
+            ]);
         }
         _toast('Message request accepted! Messenger is now available.');
         _renderDirectoryCards();
         _renderPendingRequestsIntoSettingsDom();
+        if (typeof updateMessengerRequestBadges === 'function') updateMessengerRequestBadges();
         if (_activeExtEmail === cleanPeer) {
             _renderChannelStyleExternalProfile(cleanPeer, _getCreatorRecord(cleanPeer), []);
         }
@@ -657,13 +650,18 @@
             _incomingRequestsMap = inbox;
             _writeInboxMap(me, inbox);
         }
-        if (dbInst) {
-            const ids = [reqId, me && cleanPeer ? `${cleanPeer}_${me}` : '', me && cleanPeer ? `${me}_${cleanPeer}` : ''].filter(Boolean);
-            await Promise.all(ids.map(id => dbInst.collection('messageRequests').doc(id).delete().catch(() => {})));
+        if (dbInst && me && cleanPeer) {
+            const roomId = [me, cleanPeer].sort().join('_');
+            const ids = [reqId, `${cleanPeer}_${me}`, `${me}_${cleanPeer}`].filter(Boolean);
+            await Promise.all([
+                ...ids.map(id => dbInst.collection('messageRequests').doc(id).delete().catch(() => {})),
+                dbInst.collection('message_requests').doc(roomId).delete().catch(() => {})
+            ]);
         }
         _toast('Message request deleted.');
         _renderDirectoryCards();
         _renderPendingRequestsIntoSettingsDom();
+        if (typeof updateMessengerRequestBadges === 'function') updateMessengerRequestBadges();
         if (_activeExtEmail === cleanPeer) {
             _renderChannelStyleExternalProfile(cleanPeer, _getCreatorRecord(cleanPeer), []);
         }
@@ -681,25 +679,30 @@
             _writeLocalSet(REQUESTED_STORAGE_KEY, _requestedSet);
             _writeLocalSet(BLOCKED_STORAGE_KEY, _blockedSet);
             const inbox = _readInboxMap(me);
-            if (inbox.has(cleanPeer)) {
-                inbox.set(cleanPeer, { ...inbox.get(cleanPeer), status: 'blocked' });
-                _incomingRequestsMap = inbox;
-                _writeInboxMap(me, inbox);
-            }
+            inbox.delete(cleanPeer);
+            _incomingRequestsMap = inbox;
+            _writeInboxMap(me, inbox);
         }
-        if (dbInst) {
-            const targetId = reqId || (cleanPeer && me ? `${cleanPeer}_${me}` : '');
-            if (targetId) {
-                await dbInst.collection('messageRequests').doc(targetId).set({
+        if (dbInst && me && cleanPeer) {
+            const roomId = [me, cleanPeer].sort().join('_');
+            const ids = [reqId, `${cleanPeer}_${me}`, `${me}_${cleanPeer}`].filter(Boolean);
+            await Promise.all([
+                ...ids.map(id => dbInst.collection('messageRequests').doc(id).set({
                     status: 'blocked',
                     blockedBy: me,
                     blockedAt: firebase.firestore.FieldValue.serverTimestamp()
-                }, { merge: true }).catch(() => {});
-            }
+                }, { merge: true }).catch(() => {})),
+                dbInst.collection('message_requests').doc(roomId).set({
+                    status: 'blocked',
+                    blockedBy: me,
+                    blockedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true }).catch(() => {})
+            ]);
         }
         _toast('User blocked from messaging.', 'error');
         _renderDirectoryCards();
         _renderPendingRequestsIntoSettingsDom();
+        if (typeof updateMessengerRequestBadges === 'function') updateMessengerRequestBadges();
         if (_activeExtEmail === cleanPeer) {
             _renderChannelStyleExternalProfile(cleanPeer, _getCreatorRecord(cleanPeer), []);
         }
@@ -747,7 +750,7 @@
             snap.forEach(d => {
                 const r = d.data() || {};
                 const peer = _norm(r.toEmail);
-                if (!peer) return;
+                if (!peer || peer === me) return;
                 if (r.status === 'accepted') {
                     nextAcc.add(peer);
                     nextReq.delete(peer);
@@ -773,7 +776,7 @@
             snap.forEach(d => {
                 const r = d.data() || {};
                 const peer = _norm(r.fromEmail);
-                if (!peer) return;
+                if (!peer || peer === me) return;
                 nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
                 if (r.status === 'accepted') {
                     nextAcc.add(peer);
@@ -848,7 +851,7 @@
                 outReqSnap.forEach(d => {
                     const r = d.data() || {};
                     const peer = _norm(r.toEmail);
-                    if (!peer) return;
+                    if (!peer || peer === me) return;
                     if (r.status === 'accepted') _acceptedSet.add(peer);
                     else if (r.status === 'blocked') _blockedSet.add(peer);
                     else if (r.status === 'pending') cloudReq.add(peer);
@@ -860,7 +863,7 @@
                 inReqSnap.forEach(d => {
                     const r = d.data() || {};
                     const peer = _norm(r.fromEmail);
-                    if (!peer) return;
+                    if (!peer || peer === me) return;
                     nextInbox.set(peer, { id: d.id, ...r, fromEmail: peer, toEmail: me });
                     if (r.status === 'accepted') _acceptedSet.add(peer);
                     else if (r.status === 'blocked') _blockedSet.add(peer);
@@ -921,12 +924,15 @@
         const me = _myEmail();
         const q = _searchQuery.trim().toLowerCase();
 
+        const seenEmails = new Set();
         const filtered = _creatorsCache.filter(u => {
-            if (!u || !u.email) return false;
-            if (_activeFilter === 'following' && !_followingSet.has(u.email)) return false;
-            if (_activeFilter === 'followers' && !_followerOfMeSet.has(u.email)) return false;
+            const em = _norm(u?.email);
+            if (!em || (me && em === me) || seenEmails.has(em)) return false;
+            seenEmails.add(em);
+            if (_activeFilter === 'following' && !_followingSet.has(em)) return false;
+            if (_activeFilter === 'followers' && !_followerOfMeSet.has(em)) return false;
             if (!q) return true;
-            const hay = `${u.name} ${u.handle} ${u.email} ${u.bio}`.toLowerCase();
+            const hay = `${u.name} ${u.handle} ${em} ${u.bio}`.toLowerCase();
             return hay.includes(q);
         });
 
@@ -936,12 +942,13 @@
         }
 
         listEl.innerHTML = filtered.map(u => {
-            const isSelf = me && u.email === me;
-            const isFollowing = _followingSet.has(u.email);
-            const followsMe = _followerOfMeSet.has(u.email);
-            const isAccepted = _acceptedSet.has(u.email);
-            const isReq = _requestedSet.has(u.email);
-            const isBlocked = _blockedSet.has(u.email);
+            const em = _norm(u.email);
+            const displayName = _formatDisplayName(u.name, em);
+            const isFollowing = _followingSet.has(em);
+            const followsMe = _followerOfMeSet.has(em);
+            const isAccepted = _acceptedSet.has(em);
+            const isReq = _requestedSet.has(em);
+            const isBlocked = _blockedSet.has(em);
 
             const followLabel = isFollowing ? 'Following' : (followsMe ? 'Follow Back' : 'Follow');
             const followClass = isFollowing
@@ -951,39 +958,33 @@
             const actionBtnHtml = isBlocked
                 ? `<span class="px-3 py-2 rounded-xl text-xs font-bold bg-red-500/20 text-red-300 border border-red-500/40">Blocked</span>`
                 : isAccepted
-                    ? `<button type="button" data-msg-email="${u.email}" data-msg-name="${_safeText(u.name)}" data-msg-avatar="${_safeImg(u.avatar, u.name)}" class="px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition bg-emerald-400 text-black hover:bg-emerald-300">
+                    ? `<button type="button" data-msg-email="${em}" data-msg-name="${_safeText(displayName)}" data-msg-avatar="${_safeImg(u.avatar, displayName)}" class="px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition bg-emerald-400 text-black hover:bg-emerald-300">
                            <i class="fa-solid fa-comment-dots mr-1"></i>Messenger
                        </button>`
-                    : `<button type="button" data-req-email="${u.email}" class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 hover:bg-cyan-500/25'}">
+                    : `<button type="button" data-req-email="${em}" class="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${isReq ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 hover:bg-cyan-500/25'}">
                            <i class="fa-solid fa-paper-plane mr-1"></i>${isReq ? 'Requested' : 'Request'}
                        </button>`;
 
             return `
                 <div class="bg-[#121824] border border-white/10 rounded-2xl p-3.5 flex flex-col justify-between gap-3 hover:border-cyan-400/40 transition">
-                    <div class="flex items-center gap-3 cursor-pointer" data-open-ext-profile="${u.email}">
-                        <img src="${_safeImg(u.avatar, u.name)}" alt="${_safeText(u.name)}" loading="lazy" class="w-12 h-12 rounded-full object-cover border border-emerald-400/60 shrink-0">
+                    <div class="flex items-center gap-3 cursor-pointer" data-open-ext-profile="${em}">
+                        <img src="${_safeImg(u.avatar, displayName)}" alt="${_safeText(displayName)}" loading="lazy" class="w-12 h-12 rounded-full object-cover border border-emerald-400/60 shrink-0">
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-1.5">
-                                <p class="text-sm font-bold text-white truncate">${_safeText(u.name)}</p>
+                                <p class="text-sm font-bold text-white truncate">${_safeText(displayName)}</p>
                                 ${u.verified ? '<i class="fa-solid fa-circle-check text-cyan-400 text-xs"></i>' : ''}
-                                ${followsMe && !isSelf ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">Follows you</span>' : ''}
+                                ${followsMe ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">Follows you</span>' : ''}
                             </div>
-                            <p class="text-[11px] text-gray-400 truncate">${_safeText(u.handle || '@' + u.email.split('@')[0])}</p>
-                            <p class="text-[11px] text-cyan-300/90 mt-0.5"><span data-followers-email="${u.email}">${_fmtNum(u.followersCount)} followers</span> • ${_fmtNum(u.totalViews)} views</p>
+                            <p class="text-[11px] text-gray-400 truncate">${_safeText(u.handle || '@' + em.split('@')[0])}</p>
+                            <p class="text-[11px] text-cyan-300/90 mt-0.5"><span data-followers-email="${em}">${_fmtNum(u.followersCount)} followers</span> • ${_fmtNum(u.totalViews)} views</p>
                         </div>
                     </div>
-                    ${!isSelf ? `
-                        <div class="flex items-center gap-2">
-                            <button type="button" data-follow-email="${u.email}" class="flex-1 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${followClass}">
-                                ${followLabel}
-                            </button>
-                            ${actionBtnHtml}
-                        </div>
-                    ` : `
-                        <button type="button" data-view-my-channel="1" class="w-full py-2 rounded-xl text-xs font-bold bg-white/10 text-cyan-300 cursor-pointer">
-                            View My Channel
+                    <div class="flex items-center gap-2">
+                        <button type="button" data-follow-email="${em}" class="flex-1 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition ${followClass}">
+                            ${followLabel}
                         </button>
-                    `}
+                        ${actionBtnHtml}
+                    </div>
                 </div>
             `;
         }).join('');
@@ -1073,7 +1074,7 @@
                 const d = doc.data() || {};
                 const email = _norm(d.email || doc.id);
                 if (!email || !email.includes('@')) return;
-                const name = d.name || email.split('@')[0];
+                const name = _formatDisplayName(d.name, email);
                 const followersCount = Number(d.followersCount ?? d.subs ?? 0);
                 liveMap.set(email, {
                     email,
@@ -1206,7 +1207,7 @@
             id: `${me}_${cleanTarget}`,
             fromEmail: me,
             toEmail: cleanTarget,
-            fromName: window.currentUser?.name || me.split('@')[0],
+            fromName: _formatDisplayName(window.currentUser?.name, me),
             fromAvatar: _safeImg(window.currentUser?.avatar, me),
             status: 'pending'
         };
@@ -1229,13 +1230,15 @@
             }
             const docId = `${me}_${cleanTarget}`;
             const revDocId = `${cleanTarget}_${me}`;
+            const roomId = [me, cleanTarget].sort().join('_');
             const reqRef = dbInst.collection('messageRequests').doc(docId);
             const revRef = dbInst.collection('messageRequests').doc(revDocId);
 
             if (alreadyRequested) {
                 await Promise.all([
                     reqRef.delete().catch(() => {}),
-                    revRef.delete().catch(() => {})
+                    revRef.delete().catch(() => {}),
+                    dbInst.collection('message_requests').doc(roomId).delete().catch(() => {})
                 ]);
                 _toast('Message request cancelled.');
                 return;
@@ -1259,14 +1262,26 @@
                 return;
             }
 
-            await reqRef.set({
-                fromEmail: me,
-                toEmail: cleanTarget,
-                fromName: window.currentUser?.name || me.split('@')[0],
-                fromAvatar: _safeImg(window.currentUser?.avatar, me),
-                status: 'pending',
-                createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true }).catch(() => {});
+            await Promise.all([
+                reqRef.set({
+                    fromEmail: me,
+                    toEmail: cleanTarget,
+                    fromName: _formatDisplayName(window.currentUser?.name, me),
+                    fromAvatar: _safeImg(window.currentUser?.avatar, me),
+                    status: 'pending',
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true }).catch(() => {}),
+                dbInst.collection('message_requests').doc(roomId).set({
+                    users: [me, cleanTarget],
+                    senderEmail: me,
+                    senderName: _formatDisplayName(window.currentUser?.name, me),
+                    senderAvatar: _safeImg(window.currentUser?.avatar, me),
+                    receiverEmail: cleanTarget,
+                    status: 'pending',
+                    lastText: 'Sent a message request',
+                    timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true }).catch(() => {})
+            ]);
             _toast('Message request sent! Accept in Messenger settings to unlock chat.');
         } catch (e) {
             _toast(alreadyRequested ? 'Request cancelled.' : 'Message request sent!');
@@ -1305,20 +1320,24 @@
     window.zynqraDirOpenMessenger = function (targetEmail, name, avatar) {
         const cleanTarget = _norm(targetEmail);
         const me = _myEmail();
-        if (cleanTarget && me && cleanTarget !== me && !_acceptedSet.has(cleanTarget)) {
+        if (cleanTarget && me && cleanTarget !== me && !_acceptedSet.has(cleanTarget) && !_incomingRequestsMap.has(cleanTarget)) {
             _toast('Confirm request in Messenger settings first.', 'error');
             return;
         }
         window.closeExternalProfileOverlay();
         window.closeCreatorsDirectoryPage();
-        if (typeof window.__zynqraRawOpenDirectChat === 'function') {
+        document.body.classList.add('zynqra-messenger-active');
+        _showTargetPage('page-messenger');
+
+        if (typeof window.openChatWithUser === 'function') {
+            window.openChatWithUser(cleanTarget);
+        } else if (typeof window.__zynqraRawOpenDirectChat === 'function') {
             window.__zynqraRawOpenDirectChat(cleanTarget, name || cleanTarget.split('@')[0], avatar || '');
         } else if (typeof window.openDirectChatFromProfile === 'function') {
             window.openDirectChatFromProfile(cleanTarget, name || cleanTarget.split('@')[0], avatar || '');
         } else if (typeof window.openMessengerChatWith === 'function') {
             window.openMessengerChatWith(cleanTarget);
         }
-        _showTargetPage('page-messenger');
     };
 
     window.closeCreatorsDirectoryPage = function () {
