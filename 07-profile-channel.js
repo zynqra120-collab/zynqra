@@ -20,8 +20,24 @@ function _zynqraGetProfileDb() {
     return null;
 }
 
+function _zynqraIsElementVisible(el) {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.height > 40;
+}
+
 function _zynqraNavigateSection(sectionName) {
     const key = String(sectionName || '').toLowerCase().trim();
+
+    if (key === 'messenger' && typeof window.openMessengerRequestsPage === 'function') {
+        try {
+            window.openMessengerRequestsPage();
+            return;
+        } catch (e) {}
+    }
+
     if (typeof switchPage === 'function') {
         try {
             switchPage(key);
@@ -29,11 +45,11 @@ function _zynqraNavigateSection(sectionName) {
     }
 
     const pageIdMap = {
-        analytics: ['page-analytics', 'analyticsPage', 'section-analytics'],
-        monetization: ['page-monetization', 'monetizationPage', 'section-monetization'],
+        analytics: ['page-analytics', 'analyticsPage', 'section-analytics', 'page-creator-analytics'],
+        monetization: ['page-monetization', 'monetizationPage', 'section-monetization', 'page-creator-monetization'],
         profile: ['page-profile', 'profilePage', 'section-profile'],
         home: ['page-home', 'homePage', 'section-home'],
-        messenger: ['page-messenger', 'messengerPage', 'section-messenger']
+        messenger: ['page-messenger', 'messengerPage', 'section-messenger', 'page-messages', 'page-chat']
     };
 
     const candidates = pageIdMap[key] || [];
@@ -51,14 +67,17 @@ function _zynqraNavigateSection(sectionName) {
             if (p !== targetEl) p.classList.add('hidden');
         });
         targetEl.classList.remove('hidden');
+        targetEl.style.display = '';
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         if (key === 'analytics' && typeof window.loadAnalyticsPage === 'function') window.loadAnalyticsPage();
         if (key === 'monetization' && typeof window.loadMonetizationPage === 'function') window.loadMonetizationPage();
-        return;
+        if (_zynqraIsElementVisible(targetEl)) return;
     }
 
     if (key === 'analytics' || key === 'monetization') {
         _zynqraOpenCreatorToolModal(key);
+    } else if (key === 'messenger') {
+        _zynqraOpenMessengerRequestsModal();
     }
 }
 
@@ -67,7 +86,7 @@ function _zynqraOpenCreatorToolModal(mode) {
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'zynqraCreatorToolModal';
-        modal.className = 'fixed inset-0 z-[10005] bg-black/85 flex items-center justify-center p-4';
+        modal.className = 'fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4';
         modal.innerHTML = `
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3 text-white">
                 <div class="flex items-center justify-between">
@@ -107,13 +126,93 @@ function _zynqraOpenCreatorToolModal(mode) {
                 <p class="font-bold text-white">Creator Earnings & Private Courses</p>
                 <p>Account: <span class="text-cyan-300">${sanitizeHTML(cleanEmail || 'Signed in')}</span></p>
                 <p>Eligible Views: <span class="text-emerald-300 font-bold">${formatNumber(totalViews)}</span></p>
-                <p class="text-[11px] text-gray-400">Tip: Create private courses from the Course button and share invite links directly in Messenger.</p>
+                <p class="text-[11px] text-gray-400">Tip: Create multiple private courses from the Course button and share invite links in Messenger.</p>
             </div>
         `;
     }
 
     modal.classList.remove('hidden');
 }
+
+async function _zynqraOpenMessengerRequestsModal() {
+    const activeUser = _zynqraResolveEffectiveProfileUser();
+    const dbInst = _zynqraGetProfileDb();
+    if (!activeUser) {
+        triggerGoogleLogin();
+        return;
+    }
+
+    let modal = document.getElementById('zynqraMsgRequestsModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'zynqraMsgRequestsModal';
+        modal.className = 'fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4';
+        modal.innerHTML = `
+            <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3 text-white">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-extrabold text-base text-emerald-300"><i class="fa-solid fa-comment-dots mr-1.5"></i>Messenger Requests</h3>
+                    <button type="button" data-close-modal="zynqraMsgRequestsModal" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
+                </div>
+                <div id="msgRequestsList" class="space-y-2 max-h-80 overflow-y-auto text-xs"></div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+    }
+
+    const listEl = document.getElementById('msgRequestsList');
+    listEl.innerHTML = '<p class="text-gray-400 text-center py-4">Loading message requests...</p>';
+    modal.classList.remove('hidden');
+
+    if (!dbInst) {
+        listEl.innerHTML = '<p class="text-gray-500 text-center py-4">Database unavailable.</p>';
+        return;
+    }
+
+    try {
+        const myEmail = _zynqraNormEmail(activeUser.email);
+        const snap = await dbInst.collection('messageRequests').where('toEmail', '==', myEmail).get();
+        if (snap.empty) {
+            listEl.innerHTML = '<p class="text-gray-500 text-center py-6">No pending message requests.</p>';
+            return;
+        }
+        listEl.innerHTML = snap.docs.map(d => {
+            const r = d.data() || {};
+            const isAccepted = r.status === 'accepted';
+            return `
+                <div class="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <p class="font-bold text-white truncate">${sanitizeHTML(r.fromName || r.fromEmail || 'User')}</p>
+                        <p class="text-[11px] text-gray-400 truncate">${sanitizeHTML(r.fromEmail || '')}</p>
+                    </div>
+                    ${isAccepted
+                        ? `<button type="button" data-open-chat-email="${escapeAttr(r.fromEmail || '')}" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Open Chat</button>`
+                        : `<button type="button" data-accept-msg-req="${escapeAttr(d.id)}" data-req-from="${escapeAttr(r.fromEmail || '')}" class="px-3 py-1.5 rounded-lg bg-cyan-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Accept</button>`
+                    }
+                </div>
+            `;
+        }).join('');
+    } catch (e) {
+        listEl.innerHTML = '<p class="text-red-400 text-center py-4">Could not load message requests.</p>';
+    }
+}
+
+window.acceptMessageRequest = async function (reqId, fromEmail) {
+    const dbInst = _zynqraGetProfileDb();
+    if (!dbInst || !reqId) return;
+    try {
+        await dbInst.collection('messageRequests').doc(reqId).set({
+            status: 'accepted',
+            acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        if (typeof showToast === 'function') showToast('Message request accepted!', 'success');
+        _zynqraOpenMessengerRequestsModal();
+        if (fromEmail && typeof window.openDirectChatFromProfile === 'function') {
+            window.openDirectChatFromProfile(_zynqraNormEmail(fromEmail), fromEmail.split('@')[0], '');
+        }
+    } catch (e) {
+        if (typeof showToast === 'function') showToast('Failed to accept request.', 'error');
+    }
+};
 
 function _zynqraResolveEffectiveProfileUser() {
     const authUser = _zynqraGetProfileAuth()?.currentUser;
@@ -289,7 +388,7 @@ function _zynqraEnsureEditProfileModal() {
     if (document.getElementById('zynqraEditChannelModal')) return;
     const modal = document.createElement('div');
     modal.id = 'zynqraEditChannelModal';
-    modal.className = 'hidden fixed inset-0 z-[10006] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
+    modal.className = 'hidden fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
     modal.innerHTML = `
         <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3.5 text-white my-auto">
             <div class="flex items-center justify-between">
@@ -451,7 +550,7 @@ window.openCourseRequestsNotificationsModal = async function () {
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'zynqraCourseNotifModal';
-        modal.className = 'fixed inset-0 z-[10006] bg-black/85 flex items-center justify-center p-4';
+        modal.className = 'fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4';
         modal.innerHTML = `
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3 text-white">
                 <div class="flex items-center justify-between">
@@ -508,7 +607,7 @@ function _zynqraEnsureCourseModals() {
     if (!document.getElementById('zynqraCourseCustomizeModal')) {
         const el = document.createElement('div');
         el.id = 'zynqraCourseCustomizeModal';
-        el.className = 'hidden fixed inset-0 z-[10006] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
+        el.className = 'hidden fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
         el.innerHTML = `
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-lg p-5 space-y-3 text-white my-auto">
                 <div class="flex items-center justify-between">
@@ -587,7 +686,7 @@ function _zynqraEnsureCourseModals() {
     if (!document.getElementById('zynqraCourseViewerModal')) {
         const vModal = document.createElement('div');
         vModal.id = 'zynqraCourseViewerModal';
-        vModal.className = 'hidden fixed inset-0 z-[10006] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
+        vModal.className = 'hidden fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
         vModal.innerHTML = `
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-lg p-5 space-y-3 text-white my-auto">
                 <div class="flex items-center justify-between">
@@ -974,17 +1073,19 @@ function renderTabbedChannelContent(containerId, targetEmail, isOwnProfile = fal
     const videosList = Array.isArray(globalAllVideos) ? globalAllVideos : [];
     const postsList = Array.isArray(globalAllPosts) ? globalAllPosts : [];
     const userVideos = videosList.filter(v => getVideoUploaderEmail(v) === cleanEmail);
-    const longVideos = userVideos.filter(v => !v.isShort);
+    const longVideos = userVideos.filter(v => !v.isShort && !v.isLive);
     const shortVideos = userVideos.filter(v => Boolean(v.isShort));
+    const liveVideos = userVideos.filter(v => Boolean(v.isLive));
     const userPosts = postsList.filter(p => _zynqraNormEmail(p.authorEmail) === cleanEmail);
 
-    const activeTabClass = 'px-3.5 py-1.5 rounded-full bg-cyan-400 text-black text-[11px] font-extrabold shrink-0 cursor-pointer transition whitespace-nowrap';
-    const idleTabClass = 'px-3.5 py-1.5 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-[11px] font-bold shrink-0 cursor-pointer transition whitespace-nowrap';
+    const activeTabClass = 'px-3 py-1.5 rounded-full bg-cyan-400 text-black text-[11px] font-extrabold shrink-0 cursor-pointer transition whitespace-nowrap leading-none';
+    const idleTabClass = 'px-3 py-1.5 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-[11px] font-bold shrink-0 cursor-pointer transition whitespace-nowrap leading-none';
 
     container.innerHTML = `
-        <div class="yt-channel-tabs-bar flex items-center gap-2 px-4 pt-3 pb-2.5 border-b border-white/10 overflow-x-auto bg-[#0b0f17]">
+        <div class="yt-channel-tabs-bar flex items-center gap-1.5 px-3 pt-2.5 pb-2 border-b border-white/10 overflow-x-auto bg-[#0b0f17]">
             <button type="button" class="yt-channel-tab ${activeTabClass}" data-ch-tab="videos">Videos (${longVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="shorts">Shorts (${shortVideos.length})</button>
+            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="live">Live (${liveVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="posts">Posts (${userPosts.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[10px] text-cyan-300"></i>Courses</button>
         </div>
@@ -1000,12 +1101,13 @@ function renderTabbedChannelContent(containerId, targetEmail, isOwnProfile = fal
             return;
         }
 
-        if (tabName === 'videos') {
-            if (longVideos.length === 0) {
-                panel.innerHTML = '<p class="text-gray-500 text-xs text-center py-8">No videos uploaded yet.</p>';
+        if (tabName === 'videos' || tabName === 'live') {
+            const list = tabName === 'live' ? liveVideos : longVideos;
+            if (list.length === 0) {
+                panel.innerHTML = `<p class="text-gray-500 text-xs text-center py-8">${tabName === 'live' ? 'No live streams yet.' : 'No videos uploaded yet.'}</p>`;
                 return;
             }
-            panel.innerHTML = longVideos.map(v => {
+            panel.innerHTML = list.map(v => {
                 const vidId = getVideoUniqueId(v);
                 return `
                     <div class="yt-video-row flex gap-3 p-2.5 rounded-xl hover:bg-white/5 cursor-pointer" onclick="openPinnedLongVideoPlayer('${escapeAttr(vidId)}')">
@@ -1114,26 +1216,26 @@ function loadUserProfile() {
         <div class="w-full pb-24">
             <div class="relative w-full h-36 sm:h-48 bg-dark-800 overflow-hidden">
                 <img src="${escapeAttr(displayBanner)}" class="w-full h-full object-cover">
-                <button type="button" data-profile-action="edit-profile" class="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 text-white text-xs font-bold border border-white/15 cursor-pointer">
+                <button type="button" data-profile-action="edit-profile" class="relative z-10 mt-0 ml-0 absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/80 hover:bg-black text-white text-xs font-bold border border-white/20 cursor-pointer">
                     <i class="fa-solid fa-camera mr-1 text-cyan-300"></i> Edit Banner & Info
                 </button>
             </div>
-            <div class="px-4 pt-3 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 bg-[#0f0f0f]">
-                <div class="flex items-center space-x-3.5">
-                    <button type="button" data-profile-action="edit-profile" class="relative -mt-8 sm:-mt-10 shrink-0 cursor-pointer group">
+            <div class="px-4 pt-3 pb-4 flex flex-col gap-3 border-b border-white/10 bg-[#0f0f0f]">
+                <div class="flex items-start space-x-3.5">
+                    <button type="button" data-profile-action="edit-profile" class="relative z-10 -mt-8 sm:-mt-10 shrink-0 cursor-pointer group">
                         <img src="${escapeAttr(displayAvatar)}" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border-2 border-emerald-400 bg-dark-900 shadow-xl">
                         <span class="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-cyan-400 text-black flex items-center justify-center text-[10px] shadow">
                             <i class="fa-solid fa-camera"></i>
                         </span>
                     </button>
-                    <div>
-                        <h2 class="text-white font-extrabold text-lg sm:text-xl flex items-center gap-1.5">
-                            <span>${sanitizeHTML(displayName)}</span>
+                    <div class="min-w-0 flex-1">
+                        <h2 class="text-white font-extrabold text-lg sm:text-xl flex items-center gap-1.5 flex-wrap">
+                            <span class="truncate">${sanitizeHTML(displayName)}</span>
                             ${activeUser.verified ? '<i class="fa-solid fa-circle-check text-cyan-400 text-sm"></i>' : ''}
                             ${isPrem ? '<span class="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-[10px]">PRO</span>' : ''}
                         </h2>
-                        <p class="text-gray-400 text-xs">${sanitizeHTML((typeof activeChannelContext !== 'undefined' && activeChannelContext?.handle) || '@' + cleanEmail.split('@')[0])}</p>
-                        <p class="text-gray-300 text-xs mt-1 max-w-md">${sanitizeHTML(activeUser.bio || 'Welcome to my Zynqra channel!')}</p>
+                        <p class="text-gray-400 text-xs truncate">${sanitizeHTML((typeof activeChannelContext !== 'undefined' && activeChannelContext?.handle) || '@' + cleanEmail.split('@')[0])}</p>
+                        <p class="text-gray-300 text-xs mt-1">${sanitizeHTML(activeUser.bio || 'Welcome to my Zynqra channel!')}</p>
                         <div class="flex flex-wrap items-center gap-3 mt-1.5 text-[11px]">
                             <span class="text-white font-bold" data-followers-email="${escapeAttr(cleanEmail)}">${formatNumber(followersCount)} Followers</span>
                             <span class="text-gray-300 font-bold" data-following-email="${escapeAttr(cleanEmail)}">${formatNumber(followingCount)} Following</span>
@@ -1142,19 +1244,22 @@ function loadUserProfile() {
                     </div>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                    <button type="button" data-profile-action="edit-profile" class="px-4 py-2 rounded-full bg-white/15 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="edit-profile" class="px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">
                         <i class="fa-solid fa-pen mr-1"></i> Edit Profile
                     </button>
-                    <button type="button" data-profile-action="create-course" class="px-4 py-2 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="create-course" class="px-3.5 py-2 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
                         <i class="fa-solid fa-graduation-cap mr-1"></i> Course
                     </button>
-                    <button type="button" data-profile-action="notifications" class="px-4 py-2 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="messenger" class="px-3.5 py-2 rounded-full bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">
+                        <i class="fa-solid fa-comment-dots mr-1"></i> Msg Requests
+                    </button>
+                    <button type="button" data-profile-action="notifications" class="px-3.5 py-2 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-xs cursor-pointer">
                         <i class="fa-solid fa-bell mr-1"></i> Notifications
                     </button>
-                    <button type="button" data-profile-action="analytics" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="analytics" class="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
                         Analytics
                     </button>
-                    <button type="button" data-profile-action="monetization" class="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="monetization" class="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
                         Monetization
                     </button>
                 </div>
@@ -1411,44 +1516,69 @@ window.openEditVideoModal = function (videoId) {
 
 function updateHeaderFollowerRequestsBadge() {}
 
-// Capture-phase delegated handler so global interceptors cannot block profile actions
-document.addEventListener('click', (e) => {
-    const closeBtn = e.target.closest('[data-close-modal]');
+// Capture-phase delegated handler (click + pointerdown) so external scripts cannot block profile buttons
+function _zynqraHandleProfileDelegate(e) {
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+
+    const closeBtn = target.closest('[data-close-modal]');
     if (closeBtn) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         document.getElementById(closeBtn.getAttribute('data-close-modal'))?.classList.add('hidden');
         return;
     }
 
-    const remBtn = e.target.closest('[data-remove-lesson]');
+    const remBtn = target.closest('[data-remove-lesson]');
     if (remBtn) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         removeLessonFromDraft(Number(remBtn.getAttribute('data-remove-lesson')));
         return;
     }
 
-    const approveBtn = e.target.closest('[data-approve-enroll]');
+    const approveBtn = target.closest('[data-approve-enroll]');
     if (approveBtn) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         approveCourseBuyer(approveBtn.getAttribute('data-approve-enroll'), approveBtn.getAttribute('data-approve-course') || '');
         return;
     }
 
-    const custBtn = e.target.closest('[data-customize-course]');
+    const acceptReqBtn = target.closest('[data-accept-msg-req]');
+    if (acceptReqBtn) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        acceptMessageRequest(acceptReqBtn.getAttribute('data-accept-msg-req'), acceptReqBtn.getAttribute('data-req-from') || '');
+        return;
+    }
+
+    const openChatBtn = target.closest('[data-open-chat-email]');
+    if (openChatBtn) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const email = _zynqraNormEmail(openChatBtn.getAttribute('data-open-chat-email'));
+        document.getElementById('zynqraMsgRequestsModal')?.classList.add('hidden');
+        if (typeof window.openDirectChatFromProfile === 'function') {
+            window.openDirectChatFromProfile(email, email.split('@')[0], '');
+        } else {
+            _zynqraNavigateSection('messenger');
+        }
+        return;
+    }
+
+    const custBtn = target.closest('[data-customize-course]');
     if (custBtn) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         openCourseCustomizeModal(custBtn.getAttribute('data-customize-course'));
         return;
     }
 
-    const copyBtn = e.target.closest('[data-copy-invite]');
+    const copyBtn = target.closest('[data-copy-invite]');
     if (copyBtn) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         const link = copyBtn.getAttribute('data-copy-invite') || '';
         navigator.clipboard?.writeText(link).then(() => {
             if (typeof showToast === 'function') showToast('Invite link copied!', 'success');
@@ -1456,18 +1586,18 @@ document.addEventListener('click', (e) => {
         return;
     }
 
-    const joinBtn = e.target.closest('[data-join-course]');
+    const joinBtn = target.closest('[data-join-course]');
     if (joinBtn) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         requestJoinPrivateCourse(joinBtn.getAttribute('data-join-course'));
         return;
     }
 
-    const openCourseBtn = e.target.closest('[data-open-course-viewer]');
+    const openCourseBtn = target.closest('[data-open-course-viewer]');
     if (openCourseBtn) {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         const cid = openCourseBtn.getAttribute('data-open-course-viewer');
         const dbInst = _zynqraGetProfileDb();
         if (dbInst && cid) {
@@ -1478,12 +1608,12 @@ document.addEventListener('click', (e) => {
         return;
     }
 
-    const actionEl = e.target.closest('[data-profile-action]');
+    const actionEl = target.closest('[data-profile-action]');
     if (!actionEl) return;
 
     const action = actionEl.getAttribute('data-profile-action');
     e.preventDefault();
-    e.stopPropagation();
+    e.stopImmediatePropagation();
 
     switch (action) {
         case 'login':
@@ -1510,6 +1640,9 @@ document.addEventListener('click', (e) => {
         case 'save-course':
             saveCourseCustomization();
             break;
+        case 'messenger':
+            _zynqraNavigateSection('messenger');
+            break;
         case 'notifications':
             openCourseRequestsNotificationsModal();
             break;
@@ -1523,4 +1656,9 @@ document.addEventListener('click', (e) => {
             _zynqraNavigateSection('home');
             break;
     }
-}, true);
+}
+
+if (!window.__zynqraProfileDelegateBound) {
+    window.__zynqraProfileDelegateBound = true;
+    document.addEventListener('click', _zynqraHandleProfileDelegate, true);
+}
