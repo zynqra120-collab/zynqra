@@ -31,11 +31,9 @@ function _zynqraIsElementVisible(el) {
 function _zynqraNavigateSection(sectionName) {
     const key = String(sectionName || '').toLowerCase().trim();
 
-    if (key === 'messenger' && typeof window.openMessengerRequestsPage === 'function') {
-        try {
-            window.openMessengerRequestsPage();
-            return;
-        } catch (e) {}
+    if (key === 'messenger') {
+        _zynqraOpenMessengerRequestsModal();
+        return;
     }
 
     if (typeof switchPage === 'function') {
@@ -48,8 +46,7 @@ function _zynqraNavigateSection(sectionName) {
         analytics: ['page-analytics', 'analyticsPage', 'section-analytics', 'page-creator-analytics'],
         monetization: ['page-monetization', 'monetizationPage', 'section-monetization', 'page-creator-monetization'],
         profile: ['page-profile', 'profilePage', 'section-profile'],
-        home: ['page-home', 'homePage', 'section-home'],
-        messenger: ['page-messenger', 'messengerPage', 'section-messenger', 'page-messages', 'page-chat']
+        home: ['page-home', 'homePage', 'section-home']
     };
 
     const candidates = pageIdMap[key] || [];
@@ -76,8 +73,6 @@ function _zynqraNavigateSection(sectionName) {
 
     if (key === 'analytics' || key === 'monetization') {
         _zynqraOpenCreatorToolModal(key);
-    } else if (key === 'messenger') {
-        _zynqraOpenMessengerRequestsModal();
     }
 }
 
@@ -150,7 +145,7 @@ async function _zynqraOpenMessengerRequestsModal() {
         modal.innerHTML = `
             <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3 text-white">
                 <div class="flex items-center justify-between">
-                    <h3 class="font-extrabold text-base text-emerald-300"><i class="fa-solid fa-comment-dots mr-1.5"></i>Messenger Requests</h3>
+                    <h3 class="font-extrabold text-base text-emerald-300"><i class="fa-solid fa-comment-dots mr-1.5"></i>Messenger Requests & Settings</h3>
                     <button type="button" data-close-modal="zynqraMsgRequestsModal" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
                 </div>
                 <div id="msgRequestsList" class="space-y-2 max-h-80 overflow-y-auto text-xs"></div>
@@ -172,7 +167,7 @@ async function _zynqraOpenMessengerRequestsModal() {
         const myEmail = _zynqraNormEmail(activeUser.email);
         const snap = await dbInst.collection('messageRequests').where('toEmail', '==', myEmail).get();
         if (snap.empty) {
-            listEl.innerHTML = '<p class="text-gray-500 text-center py-6">No pending message requests.</p>';
+            listEl.innerHTML = '<p class="text-gray-500 text-center py-6">No message requests yet. Incoming requests will appear here for confirmation.</p>';
             return;
         }
         listEl.innerHTML = snap.docs.map(d => {
@@ -185,8 +180,8 @@ async function _zynqraOpenMessengerRequestsModal() {
                         <p class="text-[11px] text-gray-400 truncate">${sanitizeHTML(r.fromEmail || '')}</p>
                     </div>
                     ${isAccepted
-                        ? `<button type="button" data-open-chat-email="${escapeAttr(r.fromEmail || '')}" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Open Chat</button>`
-                        : `<button type="button" data-accept-msg-req="${escapeAttr(d.id)}" data-req-from="${escapeAttr(r.fromEmail || '')}" class="px-3 py-1.5 rounded-lg bg-cyan-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Accept</button>`
+                        ? `<button type="button" data-open-chat-email="${escapeAttr(r.fromEmail || '')}" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Messenger</button>`
+                        : `<button type="button" data-accept-msg-req="${escapeAttr(d.id)}" data-req-from="${escapeAttr(r.fromEmail || '')}" class="px-3 py-1.5 rounded-lg bg-cyan-400 text-black text-[11px] font-extrabold cursor-pointer shrink-0">Confirm</button>`
                     }
                 </div>
             `;
@@ -204,15 +199,53 @@ window.acceptMessageRequest = async function (reqId, fromEmail) {
             status: 'accepted',
             acceptedAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
-        if (typeof showToast === 'function') showToast('Message request accepted!', 'success');
+        if (typeof showToast === 'function') showToast('Confirmed! Messenger is now unlocked.', 'success');
         _zynqraOpenMessengerRequestsModal();
-        if (fromEmail && typeof window.openDirectChatFromProfile === 'function') {
-            window.openDirectChatFromProfile(_zynqraNormEmail(fromEmail), fromEmail.split('@')[0], '');
-        }
     } catch (e) {
-        if (typeof showToast === 'function') showToast('Failed to accept request.', 'error');
+        if (typeof showToast === 'function') showToast('Failed to confirm request.', 'error');
     }
 };
+
+function _zynqraOpenApprovedMessenger(targetEmail, name, avatar) {
+    const cleanTarget = _zynqraNormEmail(targetEmail);
+    if (!cleanTarget) return;
+    if (typeof window.__zynqraRawOpenDirectChat === 'function') {
+        window.__zynqraRawOpenDirectChat(cleanTarget, name || cleanTarget.split('@')[0], avatar || '');
+        return;
+    }
+    if (typeof switchPage === 'function') {
+        try { switchPage('messenger'); } catch (e) {}
+    }
+    const msgPage = document.getElementById('page-messenger');
+    if (msgPage) {
+        document.querySelectorAll('[id^="page-"]').forEach(p => { if (p !== msgPage) p.classList.add('hidden'); });
+        msgPage.classList.remove('hidden');
+        msgPage.style.display = '';
+    }
+}
+
+// Guard direct chat opener so unconfirmed requests never bypass into Messenger
+if (typeof window.openDirectChatFromProfile === 'function' && !window.__zynqraRawOpenDirectChat) {
+    window.__zynqraRawOpenDirectChat = window.openDirectChatFromProfile;
+    window.openDirectChatFromProfile = async function (targetEmail, name, avatar) {
+        const activeUser = _zynqraResolveEffectiveProfileUser();
+        const myEmail = _zynqraNormEmail(activeUser?.email);
+        const cleanTarget = _zynqraNormEmail(targetEmail);
+        if (!myEmail || !cleanTarget) return;
+        if (myEmail === cleanTarget) {
+            _zynqraOpenApprovedMessenger(cleanTarget, name, avatar);
+            return;
+        }
+        const status = await _zynqraGetRequestStatus(myEmail, cleanTarget);
+        if (status === 'accepted') {
+            _zynqraOpenApprovedMessenger(cleanTarget, name, avatar);
+        } else if (status === 'pending') {
+            if (typeof showToast === 'function') showToast('Request pending confirmation in Messenger settings.', 'error');
+        } else {
+            sendMessageRequestFromProfile(cleanTarget);
+        }
+    };
+}
 
 function _zynqraResolveEffectiveProfileUser() {
     const authUser = _zynqraGetProfileAuth()?.currentUser;
@@ -755,8 +788,8 @@ window.shareCourseLinkToMessenger = async function () {
         await navigator.clipboard.writeText(_activeCourseInviteLink);
     } catch (e) {}
     closeCourseCustomizeModal();
-    _zynqraNavigateSection('messenger');
-    if (typeof showToast === 'function') showToast('Course link copied! Paste in any Messenger chat.', 'success');
+    _zynqraOpenMessengerRequestsModal();
+    if (typeof showToast === 'function') showToast('Course link copied! Confirm chat or paste in Messenger.', 'success');
 };
 
 window.openCreatePrivateCourseModal = function () {
@@ -1078,16 +1111,16 @@ function renderTabbedChannelContent(containerId, targetEmail, isOwnProfile = fal
     const liveVideos = userVideos.filter(v => Boolean(v.isLive));
     const userPosts = postsList.filter(p => _zynqraNormEmail(p.authorEmail) === cleanEmail);
 
-    const activeTabClass = 'px-3 py-1.5 rounded-full bg-cyan-400 text-black text-[11px] font-extrabold shrink-0 cursor-pointer transition whitespace-nowrap leading-none';
-    const idleTabClass = 'px-3 py-1.5 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-[11px] font-bold shrink-0 cursor-pointer transition whitespace-nowrap leading-none';
+    const activeTabClass = 'px-2.5 py-1 rounded-full bg-cyan-400 text-black text-[10.5px] font-extrabold shrink-0 cursor-pointer transition whitespace-nowrap leading-tight';
+    const idleTabClass = 'px-2.5 py-1 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-[10.5px] font-bold shrink-0 cursor-pointer transition whitespace-nowrap leading-tight';
 
     container.innerHTML = `
-        <div class="yt-channel-tabs-bar flex items-center gap-1.5 px-3 pt-2.5 pb-2 border-b border-white/10 overflow-x-auto bg-[#0b0f17]">
+        <div class="yt-channel-tabs-bar flex items-center gap-1.5 px-3 pt-2 pb-2 border-b border-white/10 overflow-x-auto bg-[#0b0f17]">
             <button type="button" class="yt-channel-tab ${activeTabClass}" data-ch-tab="videos">Videos (${longVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="shorts">Shorts (${shortVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="live">Live (${liveVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="posts">Posts (${userPosts.length})</button>
-            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[10px] text-cyan-300"></i>Courses</button>
+            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[9.5px] text-cyan-300"></i>Courses</button>
         </div>
         <div id="${escapeAttr(containerId)}_tabPanel" class="p-4"></div>
     `;
@@ -1216,7 +1249,7 @@ function loadUserProfile() {
         <div class="w-full pb-24">
             <div class="relative w-full h-36 sm:h-48 bg-dark-800 overflow-hidden">
                 <img src="${escapeAttr(displayBanner)}" class="w-full h-full object-cover">
-                <button type="button" data-profile-action="edit-profile" class="relative z-10 mt-0 ml-0 absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/80 hover:bg-black text-white text-xs font-bold border border-white/20 cursor-pointer">
+                <button type="button" data-profile-action="edit-profile" class="relative z-10 absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/80 hover:bg-black text-white text-xs font-bold border border-white/20 cursor-pointer">
                     <i class="fa-solid fa-camera mr-1 text-cyan-300"></i> Edit Banner & Info
                 </button>
             </div>
@@ -1243,23 +1276,23 @@ function loadUserProfile() {
                         </div>
                     </div>
                 </div>
-                <div class="flex flex-wrap gap-2">
-                    <button type="button" data-profile-action="edit-profile" class="px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">
-                        <i class="fa-solid fa-pen mr-1"></i> Edit Profile
+                <div class="grid grid-cols-3 gap-2">
+                    <button type="button" data-profile-action="edit-profile" class="px-2.5 py-2 rounded-xl bg-white/15 hover:bg-white/20 text-white font-bold text-[11px] cursor-pointer truncate">
+                        <i class="fa-solid fa-pen mr-1"></i>Edit Profile
                     </button>
-                    <button type="button" data-profile-action="create-course" class="px-3.5 py-2 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
-                        <i class="fa-solid fa-graduation-cap mr-1"></i> Course
+                    <button type="button" data-profile-action="create-course" class="px-2.5 py-2 rounded-xl bg-cyan-400 text-black font-extrabold text-[11px] cursor-pointer truncate">
+                        <i class="fa-solid fa-graduation-cap mr-1"></i>Course
                     </button>
-                    <button type="button" data-profile-action="messenger" class="px-3.5 py-2 rounded-full bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">
-                        <i class="fa-solid fa-comment-dots mr-1"></i> Msg Requests
+                    <button type="button" data-profile-action="messenger" class="px-2.5 py-2 rounded-xl bg-emerald-400 text-black font-extrabold text-[11px] cursor-pointer truncate">
+                        <i class="fa-solid fa-comment-dots mr-1"></i>Msg Requests
                     </button>
-                    <button type="button" data-profile-action="notifications" class="px-3.5 py-2 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-xs cursor-pointer">
-                        <i class="fa-solid fa-bell mr-1"></i> Notifications
+                    <button type="button" data-profile-action="notifications" class="px-2.5 py-2 rounded-xl bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-[11px] cursor-pointer truncate">
+                        <i class="fa-solid fa-bell mr-1"></i>Notifications
                     </button>
-                    <button type="button" data-profile-action="analytics" class="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="analytics" class="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-[11px] cursor-pointer truncate">
                         Analytics
                     </button>
-                    <button type="button" data-profile-action="monetization" class="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 text-white font-bold text-xs cursor-pointer">
+                    <button type="button" data-profile-action="monetization" class="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-[11px] cursor-pointer truncate">
                         Monetization
                     </button>
                 </div>
@@ -1333,7 +1366,7 @@ async function openExternalProfileByEmail(targetEmail) {
         const safeName = sanitizeHTML(userData.name || cleanEmail.split('@')[0]);
 
         const msgActionHtml = reqStatus === 'accepted'
-            ? `<button type="button" onclick="openDirectChatFromProfile('${escapeAttr(cleanEmail)}', '${escapeAttr(userData.name || '')}', '${escapeAttr(safeAvatar)}')" class="px-4 py-2 rounded-full bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">
+            ? `<button type="button" data-open-chat-email="${escapeAttr(cleanEmail)}" data-chat-name="${escapeAttr(userData.name || '')}" data-chat-avatar="${escapeAttr(safeAvatar)}" class="px-4 py-2 rounded-full bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">
                    <i class="fa-solid fa-comment-dots mr-1"></i> Messenger
                </button>`
             : `<button type="button" id="extReqBtn" onclick="sendMessageRequestFromProfile('${escapeAttr(cleanEmail)}', this)" class="px-4 py-2 rounded-full ${reqStatus === 'pending' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-cyan-400 text-black'} font-bold text-xs cursor-pointer">
@@ -1394,7 +1427,7 @@ window.sendMessageRequestFromProfile = async function (targetEmail, btnEl) {
         const docId = `${fromEmail}_${toEmail}`;
         const existing = await dbInst.collection('messageRequests').doc(docId).get().catch(() => null);
         if (existing && existing.exists && existing.data()?.status === 'accepted') {
-            if (typeof openDirectChatFromProfile === 'function') openDirectChatFromProfile(toEmail, toEmail.split('@')[0], '');
+            _zynqraOpenApprovedMessenger(toEmail, toEmail.split('@')[0], '');
             return;
         }
         await dbInst.collection('messageRequests').doc(docId).set({
@@ -1408,7 +1441,7 @@ window.sendMessageRequestFromProfile = async function (targetEmail, btnEl) {
             btnEl.innerHTML = '<i class="fa-solid fa-paper-plane mr-1"></i> Requested';
             btnEl.className = 'px-4 py-2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-bold text-xs cursor-pointer';
         }
-        if (typeof showToast === 'function') showToast('Message request sent!', 'success');
+        if (typeof showToast === 'function') showToast('Request sent! Wait for confirmation in Messenger settings.', 'success');
     } catch (e) {
         if (typeof showToast === 'function') showToast('Could not send request.', 'error');
     }
@@ -1516,7 +1549,6 @@ window.openEditVideoModal = function (videoId) {
 
 function updateHeaderFollowerRequestsBadge() {}
 
-// Capture-phase delegated handler (click + pointerdown) so external scripts cannot block profile buttons
 function _zynqraHandleProfileDelegate(e) {
     const target = e.target;
     if (!target || typeof target.closest !== 'function') return;
@@ -1558,12 +1590,18 @@ function _zynqraHandleProfileDelegate(e) {
         e.preventDefault();
         e.stopImmediatePropagation();
         const email = _zynqraNormEmail(openChatBtn.getAttribute('data-open-chat-email'));
-        document.getElementById('zynqraMsgRequestsModal')?.classList.add('hidden');
-        if (typeof window.openDirectChatFromProfile === 'function') {
-            window.openDirectChatFromProfile(email, email.split('@')[0], '');
-        } else {
-            _zynqraNavigateSection('messenger');
-        }
+        const chatName = openChatBtn.getAttribute('data-chat-name') || email.split('@')[0];
+        const chatAvatar = openChatBtn.getAttribute('data-chat-avatar') || '';
+        const activeUser = _zynqraResolveEffectiveProfileUser();
+        const myEmail = _zynqraNormEmail(activeUser?.email);
+        _zynqraGetRequestStatus(myEmail, email).then(status => {
+            if (status === 'accepted' || myEmail === email) {
+                document.getElementById('zynqraMsgRequestsModal')?.classList.add('hidden');
+                _zynqraOpenApprovedMessenger(email, chatName, chatAvatar);
+            } else if (typeof showToast === 'function') {
+                showToast('Confirm request in Messenger settings first.', 'error');
+            }
+        });
         return;
     }
 
@@ -1641,7 +1679,7 @@ function _zynqraHandleProfileDelegate(e) {
             saveCourseCustomization();
             break;
         case 'messenger':
-            _zynqraNavigateSection('messenger');
+            _zynqraOpenMessengerRequestsModal();
             break;
         case 'notifications':
             openCourseRequestsNotificationsModal();
