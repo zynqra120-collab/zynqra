@@ -17,7 +17,7 @@ function containsNSFWText(text) {
     const compact = String(text).toLowerCase().replace(/[^a-z\u0980-\u09ff]+/g, '');
     return NSFW_BLOCKED_TERMS.some(term => {
         const cleanTerm = term.toLowerCase();
-        const wordRegex = new RegExp(`(^|\\b|[^a-z\\u0980-\\u09ff])${cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\b|[^a-z\\u0980-\\u09ff]|$)`, 'i');
+        const wordRegex = new RegExp(`(^|\\b|[^a-z\\u0980-\u09ff])${cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\b|[^a-z\\u0980-\u09ff]|$)`, 'i');
         return wordRegex.test(normalized) || (cleanTerm.length >= 4 && compact.includes(cleanTerm));
     });
 }
@@ -137,6 +137,91 @@ function _zynqraHasActiveYearlyPremium() {
     return Number.isFinite(expMs) && expMs > Date.now();
 }
 
+// =========================================================================
+// AUTO-HIDE & ADMIN MODERATION BRIDGE (Firebase + Cloudflare Worker Hook)
+// =========================================================================
+async function _zynqraNotifyModerationEdge(payload) {
+    const endpoint = window.ZYNQRA_MODERATION_WORKER || window.ZYNQRA_CLOUD_UPLOAD_WORKER;
+    if (!endpoint || !String(endpoint).startsWith('https://')) return;
+    try {
+        await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                action: 'nsfw_auto_hide',
+                ...payload,
+                timestamp: Date.now()
+            })
+        });
+    } catch (_) {}
+}
+
+async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, extra = {}) {
+    const activeAuthUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || window.currentUser;
+    const publisher = typeof getActivePublisherIdentity === 'function' && activeAuthUser
+        ? getActivePublisherIdentity(activeAuthUser)
+        : { email: activeAuthUser?.email || '', name: activeAuthUser?.displayName || 'Unknown' };
+
+    const modPayload = {
+        collectionName,
+        docId: docId || ('pending_' + Date.now()),
+        reason,
+        isHidden: true,
+        moderationStatus: 'flagged_auto_hidden',
+        hiddenBy: 'system_nsfw',
+        ownerEmail: publisher.email,
+        ownerName: publisher.name,
+        ...extra
+    };
+
+    try {
+        if (docId && typeof db !== 'undefined') {
+            await db.collection(collectionName).doc(docId).set({
+                isHidden: true,
+                moderationStatus: 'flagged_auto_hidden',
+                moderationReason: reason,
+                hiddenAt: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true });
+        }
+        if (typeof db !== 'undefined') {
+            await db.collection('moderationQueue').add({
+                ...modPayload,
+                reviewed: false,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+        }
+    } catch (_) {}
+
+    await _zynqraNotifyModerationEdge(modPayload);
+}
+
+window.ZynqraModeration = {
+    async unhideContent(collectionName, docId, adminNote = '') {
+        if (!collectionName || !docId || typeof db === 'undefined') return false;
+        const adminUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || window.currentUser;
+        await db.collection(collectionName).doc(docId).set({
+            isHidden: false,
+            moderationStatus: 'approved_by_admin',
+            adminNote: sanitizeHTML ? sanitizeHTML(adminNote) : adminNote,
+            unhiddenBy: adminUser?.email || 'admin',
+            unhiddenAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        if (typeof showToast === 'function') showToast('Content unhidden and restored by Admin.', 'success');
+        return true;
+    },
+    async hideContent(collectionName, docId, reason = 'Manual admin hide') {
+        if (!collectionName || !docId || typeof db === 'undefined') return false;
+        await db.collection(collectionName).doc(docId).set({
+            isHidden: true,
+            moderationStatus: 'hidden_by_admin',
+            moderationReason: reason,
+            hiddenAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        if (typeof showToast === 'function') showToast('Content hidden by Admin.', 'success');
+        return true;
+    }
+};
+
 function _zynqraFindStudioModeBar() {
     const uploadPage = document.getElementById('page-upload');
     if (!uploadPage) return null;
@@ -153,7 +238,14 @@ function _zynqraFindStudioModeBar() {
     return null;
 }
 
+function _zynqraRemoveCourseTabIfPresent() {
+    const uploadPage = document.getElementById('page-upload');
+    if (!uploadPage) return;
+    uploadPage.querySelectorAll('[data-studio-mode="course"]').forEach(el => el.remove());
+}
+
 function _zynqraSetSingleActiveModeButton(mode) {
+    _zynqraRemoveCourseTabIfPresent();
     const allModeBtns = new Set(document.querySelectorAll('.studio-mode-btn, [data-studio-mode]'));
     const bar = _zynqraFindStudioModeBar();
     if (bar) {
@@ -162,8 +254,12 @@ function _zynqraSetSingleActiveModeButton(mode) {
 
     allModeBtns.forEach(btn => {
         const txt = (btn.textContent || '').trim().toLowerCase();
+        if (txt.includes('course') || btn.getAttribute('data-studio-mode') === 'course') {
+            btn.remove();
+            return;
+        }
         const btnMode = btn.getAttribute('data-studio-mode') ||
-            (txt.includes('short') ? 'short' : txt.includes('live') ? 'live' : txt.includes('post') ? 'post' : txt.includes('course') ? 'course' : 'video');
+            (txt.includes('short') ? 'short' : txt.includes('live') ? 'live' : txt.includes('post') ? 'post' : 'video');
         if (!btn.getAttribute('data-studio-mode')) {
             btn.setAttribute('data-studio-mode', btnMode);
         }
@@ -208,19 +304,12 @@ function _zynqraEnsureCourseTabAndNextHandler() {
 
     const modeBar = _zynqraFindStudioModeBar();
     if (modeBar) {
+        _zynqraRemoveCourseTabIfPresent();
+        const visibleCount = Array.from(modeBar.children).filter(c => c.tagName === 'BUTTON').length || 4;
         modeBar.style.display = 'grid';
-        modeBar.style.gridTemplateColumns = 'repeat(5, minmax(0, 1fr))';
+        modeBar.style.gridTemplateColumns = `repeat(${visibleCount}, minmax(0, 1fr))`;
         modeBar.style.gap = '6px';
         modeBar.style.alignItems = 'center';
-
-        if (!modeBar.querySelector('[data-studio-mode="course"]')) {
-            const courseBtn = document.createElement('button');
-            courseBtn.type = 'button';
-            courseBtn.setAttribute('data-studio-mode', 'course');
-            courseBtn.className = 'studio-mode-btn py-2 px-1 rounded-full text-xs font-bold truncate cursor-pointer flex items-center justify-center gap-1';
-            courseBtn.innerHTML = '<i class="fa-solid fa-lock text-[10px]"></i><span>Course</span>';
-            modeBar.appendChild(courseBtn);
-        }
 
         modeBar.querySelectorAll('button').forEach(btn => {
             if (btn.dataset.zynqraModeWired) return;
@@ -230,13 +319,12 @@ function _zynqraEnsureCourseTabAndNextHandler() {
                 e.stopPropagation();
                 const txt = (btn.textContent || '').trim().toLowerCase();
                 const mode = btn.getAttribute('data-studio-mode') ||
-                    (txt.includes('short') ? 'short' : txt.includes('live') ? 'live' : txt.includes('post') ? 'post' : txt.includes('course') ? 'course' : 'video');
+                    (txt.includes('short') ? 'short' : txt.includes('live') ? 'live' : txt.includes('post') ? 'post' : 'video');
                 renderStudioModeUI(mode);
             });
         });
     }
 
-    // Wire "Next →" button so Video/Short advances smoothly to metadata/publish step
     const nextBtn = _zynqraFindNextButton();
     if (nextBtn && !nextBtn.dataset.zynqraNextWired) {
         nextBtn.dataset.zynqraNextWired = '1';
@@ -250,14 +338,9 @@ function _zynqraEnsureCourseTabAndNextHandler() {
                 const titleInput = document.getElementById('videoTitleInput');
                 if (titleInput) titleInput.focus();
             }
-            const courseForm = document.getElementById('courseStudioForm');
-            if (courseForm) {
-                courseForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
         });
     }
 
-    // Wire Gallery / Cover buttons and video file change listener
     const vInput = document.getElementById('videoFileInput');
     if (vInput && !vInput.dataset.zynqraNextSync) {
         vInput.dataset.zynqraNextSync = '1';
@@ -283,12 +366,8 @@ function _zynqraEnsureCourseTabAndNextHandler() {
                     videoEl.click();
                 }
             } else if (txt.includes('cover') && !txt.includes('publish')) {
-                const activeCourseBanner = document.getElementById('courseBannerFileInput');
                 const thumbInput = document.getElementById('thumbnailFileInput');
-                if (document.getElementById('courseStudioForm') && activeCourseBanner) {
-                    e.preventDefault();
-                    activeCourseBanner.click();
-                } else if (thumbInput) {
+                if (thumbInput) {
                     e.preventDefault();
                     thumbInput.click();
                 }
@@ -300,53 +379,68 @@ function _zynqraEnsureCourseTabAndNextHandler() {
 }
 
 function renderStudioModeUI(mode) {
+    const safeMode = mode === 'course' ? 'video' : mode;
     _zynqraEnsureCourseTabAndNextHandler();
-    _zynqraSetSingleActiveModeButton(mode);
+    _zynqraSetSingleActiveModeButton(safeMode);
 
     const studioContainer = document.getElementById('studioDynamicModeArea');
     if (!studioContainer) return;
 
     const existingVideoForm = document.getElementById('uploadForm');
     if (existingVideoForm) {
-        existingVideoForm.classList.toggle('hidden', mode !== 'video' && mode !== 'short');
+        existingVideoForm.classList.toggle('hidden', safeMode !== 'video' && safeMode !== 'short');
         const titleInput = document.getElementById('videoTitleInput');
         const submitBtn = existingVideoForm.querySelector('button[type="submit"]');
-        if (mode === 'short') {
-            if (titleInput && !titleInput.placeholder.includes('Short')) titleInput.placeholder = 'Enter Short title (Vertical 9:16)...';
+        if (safeMode === 'short') {
+            if (titleInput) titleInput.placeholder = 'Enter Short title (Vertical 9:16)...';
             if (submitBtn) submitBtn.innerHTML = '<i class="fa-solid fa-bolt mr-2"></i> Publish Short';
-        } else if (mode === 'video') {
-            if (titleInput) titleInput.placeholder = 'Enter video title...';
+        } else if (safeMode === 'video') {
+            if (titleInput) titleInput.placeholder = 'Enter video title (Landscape 16:9)...';
             if (submitBtn) submitBtn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up mr-2"></i> Publish Video';
         }
     }
 
-    if (mode === 'live') {
+    if (safeMode === 'live') {
         studioContainer.innerHTML = `
-            <div class="bg-dark-800/90 border border-brand-purple/40 rounded-2xl p-5 space-y-4">
-                <div class="flex items-center justify-between">
+            <div class="bg-dark-800/95 border border-brand-purple/40 rounded-2xl p-5 space-y-4 shadow-xl">
+                <div class="flex flex-wrap items-center justify-between gap-2">
                     <h4 class="text-white font-bold text-base flex items-center space-x-2">
                         <span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
                         <span>Agora Live Broadcast Studio</span>
                     </h4>
-                    <span id="liveBroadcastTimer" class="text-xs font-mono bg-dark-900 px-3 py-1 rounded-full text-brand-cyan border border-brand-cyan/30">00:00:00</span>
+                    <div class="flex items-center gap-2">
+                        <select id="liveAspectRatioSelect" class="bg-dark-900 border border-white/15 rounded-full px-3 py-1 text-xs text-white focus:outline-none focus:border-brand-cyan">
+                            <option value="16:9" selected>16:9 Landscape</option>
+                            <option value="9:16">9:16 Portrait</option>
+                        </select>
+                        <span id="liveBroadcastTimer" class="text-xs font-mono bg-dark-900 px-3 py-1 rounded-full text-brand-cyan border border-brand-cyan/30">00:00:00</span>
+                    </div>
                 </div>
+
                 <input id="liveStreamTitleInput" type="text" placeholder="Enter your live stream title..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-brand-cyan">
+
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2.5 rounded-xl cursor-pointer hover:border-brand-cyan/50">
                         <i class="fa-regular fa-image text-brand-cyan"></i>
-                        <span id="liveThumbnailFileLabel">Live Thumbnail (16:9 Cover)</span>
+                        <span id="liveThumbnailFileLabel">Live Thumbnail Cover</span>
                         <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
                     </label>
                     <input id="liveThumbnailUrlInput" type="url" placeholder="Or paste Live Thumbnail URL..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-cyan">
                 </div>
+
                 <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-xl border border-white/10 bg-black">
-                <div class="relative aspect-video bg-black rounded-xl overflow-hidden border border-white/10 flex items-center justify-center">
+
+                <!-- Clean Camera Frame: NO overlay or text blocked over active camera -->
+                <div id="agoraCameraFrame" class="relative w-full max-w-2xl mx-auto aspect-video bg-black rounded-xl overflow-hidden border border-white/10 transition-all duration-300">
                     <video id="agoraLocalPreviewVideo" autoplay muted playsinline class="w-full h-full object-cover"></video>
-                    <div id="agoraLivePlaceholder" class="text-center text-gray-400 text-xs">
-                        <i class="fa-solid fa-video text-3xl mb-2 text-brand-cyan block"></i>
-                        Camera preview will appear when you start live stream
-                    </div>
                 </div>
+
+                <!-- Offline placeholder strictly outside active camera -->
+                <div id="agoraLivePlaceholder" class="text-center text-gray-400 text-xs py-2">
+                    <i class="fa-solid fa-video mr-1.5 text-brand-cyan"></i>
+                    Camera preview starts when you tap Go Live.
+                </div>
+
                 <div class="flex flex-wrap gap-3">
                     <button id="startAgoraLiveBtn" type="button" onclick="window.ZynqraLiveEngine && window.ZynqraLiveEngine.startBroadcast()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-pink-600 text-white font-bold text-xs shadow-lg cursor-pointer hover:opacity-95 transition">
                         <i class="fa-solid fa-tower-broadcast mr-1.5"></i> Start Live Stream
@@ -355,8 +449,52 @@ function renderStudioModeUI(mode) {
                         <i class="fa-solid fa-stop mr-1.5 text-red-400"></i> End Stream
                     </button>
                 </div>
+
+                <!-- Live Viewers, Likes & Comments Panel (Below camera) -->
+                <div id="agoraLiveEngagementPanel" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-4 pt-2 border-t border-white/10">
+                    <div class="bg-dark-900/90 border border-white/10 rounded-xl p-3.5 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                                <i class="fa-solid fa-users text-brand-cyan"></i> Viewers
+                            </span>
+                            <span id="liveViewerCountBadge" class="text-xs font-mono text-brand-cyan">0</span>
+                        </div>
+                        <div id="liveViewersList" class="space-y-2 max-h-48 overflow-y-auto text-xs text-gray-300"></div>
+                    </div>
+
+                    <div class="lg:col-span-2 bg-dark-900/90 border border-white/10 rounded-xl p-3.5 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-white">Live Chat & Reactions</span>
+                            <button id="liveSendLikeBtn" type="button" onclick="window.ZynqraLiveEngine && window.ZynqraLiveEngine.sendLike()" class="px-3 py-1 rounded-full bg-pink-600/20 border border-pink-500/40 text-pink-300 text-xs font-bold cursor-pointer hover:bg-pink-600/30">
+                                <i class="fa-solid fa-heart mr-1"></i> <span id="liveLikesCountText">0</span>
+                            </button>
+                        </div>
+                        <div id="liveCommentsFeed" class="space-y-2 max-h-40 overflow-y-auto text-xs text-gray-200"></div>
+                        <div class="flex gap-2">
+                            <input id="liveCommentInput" type="text" placeholder="Write a live comment..." class="flex-1 bg-dark-800 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-brand-cyan">
+                            <button id="liveSendCommentBtn" type="button" onclick="window.ZynqraLiveEngine && window.ZynqraLiveEngine.sendComment()" class="px-4 py-2 rounded-xl bg-brand-cyan text-dark-950 font-bold text-xs cursor-pointer">
+                                Send
+                            </button>
+                        </div>
+                    </div>
+                </div>
             </div>
         `;
+
+        const ratioSelect = document.getElementById('liveAspectRatioSelect');
+        const camFrame = document.getElementById('agoraCameraFrame');
+        const applyRatio = () => {
+            if (!camFrame || !ratioSelect) return;
+            if (ratioSelect.value === '9:16') {
+                camFrame.classList.remove('aspect-video', 'max-w-2xl');
+                camFrame.classList.add('aspect-[9/16]', 'max-w-sm');
+            } else {
+                camFrame.classList.remove('aspect-[9/16]', 'max-w-sm');
+                camFrame.classList.add('aspect-video', 'max-w-2xl');
+            }
+        };
+        if (ratioSelect) ratioSelect.onchange = applyRatio;
+
         const liveThumbInput = document.getElementById('liveThumbnailFileInput');
         if (liveThumbInput) {
             liveThumbInput.onchange = () => {
@@ -371,84 +509,43 @@ function renderStudioModeUI(mode) {
                 }
             };
         }
-    } else if (mode === 'post') {
+    } else if (safeMode === 'post') {
         studioContainer.innerHTML = `
-            <div class="bg-dark-800/90 border border-brand-cyan/30 rounded-2xl p-5 space-y-4">
-                <h4 class="text-white font-bold text-base flex items-center space-x-2">
-                    <i class="fa-solid fa-feather-pointed text-brand-cyan"></i>
-                    <span>Create Community Text / Image Post</span>
-                </h4>
-                <textarea id="communityPostTextInput" rows="4" placeholder="Share an update, thought, or announcement with your followers..." class="w-full bg-dark-900 border border-white/10 rounded-xl p-3.5 text-sm text-white focus:outline-none focus:border-brand-cyan"></textarea>
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2 rounded-xl cursor-pointer hover:border-brand-cyan/50">
-                        <i class="fa-regular fa-image text-brand-cyan"></i>
-                        <span id="communityPostImageLabel">Attach Cover / Photo (Max 10MB)</span>
-                        <input id="communityPostImageInput" type="file" accept="image/*" class="hidden">
-                    </label>
-                    <button id="publishCommunityPostBtn" type="button" onclick="publishCommunityPost()" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-brand-cyan to-brand-purple text-dark-950 font-extrabold text-xs shadow-lg cursor-pointer hover:opacity-95 transition">
-                        Publish Post
-                    </button>
+            <div class="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-lg overflow-hidden">
+                <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <div class="w-9 h-9 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs font-bold">Z</div>
+                        <div>
+                            <div class="text-sm font-bold leading-tight">Create Post</div>
+                            <div class="text-[11px] text-slate-500">Caption + Photo • Auto NSFW Shield</div>
+                        </div>
+                    </div>
+                    <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">Public</span>
+                </div>
+                <div class="p-4 space-y-3">
+                    <textarea id="communityPostTextInput" rows="4" placeholder="What's on your mind?" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-sm text-slate-900 focus:outline-none focus:border-sky-500"></textarea>
+                    <img id="communityPostPreviewImg" class="hidden w-full max-h-96 object-cover rounded-xl border border-slate-200">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                        <label class="flex items-center space-x-2 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 px-3.5 py-2.5 rounded-xl cursor-pointer hover:bg-slate-200/70 transition">
+                            <i class="fa-regular fa-image text-sky-600"></i>
+                            <span id="communityPostImageLabel">Add Photo (Max 10MB)</span>
+                            <input id="communityPostImageInput" type="file" accept="image/*" class="hidden">
+                        </label>
+                        <button id="publishCommunityPostBtn" type="button" onclick="publishCommunityPost()" class="px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow cursor-pointer transition">
+                            Publish Post
+                        </button>
+                    </div>
                 </div>
             </div>
         `;
         const imgInput = document.getElementById('communityPostImageInput');
         if (imgInput) {
             imgInput.onchange = () => {
-                const lbl = document.getElementById('communityPostImageLabel');
-                if (lbl && imgInput.files[0]) lbl.textContent = imgInput.files[0].name;
-            };
-        }
-    } else if (mode === 'course') {
-        const hasPremium = _zynqraHasActiveYearlyPremium();
-        studioContainer.innerHTML = `
-            <div id="courseStudioForm" class="bg-dark-800/90 border border-amber-400/40 rounded-2xl p-5 space-y-4">
-                <div class="flex items-center justify-between gap-2">
-                    <h4 class="text-white font-bold text-base flex items-center space-x-2">
-                        <i class="fa-solid fa-lock text-amber-300"></i>
-                        <span>Create Private Course (16:9 Banner)</span>
-                    </h4>
-                    <span class="text-[10px] px-2.5 py-1 rounded-full ${hasPremium ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'} font-bold">
-                        ${hasPremium ? 'Premium Active' : '500৳ / $5 Required'}
-                    </span>
-                </div>
-                ${!hasPremium ? `
-                    <div class="p-3 rounded-xl bg-amber-400/10 border border-amber-400/30 text-xs text-amber-200 flex items-center justify-between gap-3">
-                        <span>Yearly Premium (500 BDT / $5) is required to publish private courses.</span>
-                        <button type="button" onclick="window.openZynqraPremiumModal && window.openZynqraPremiumModal()" class="px-3 py-1.5 rounded-lg bg-amber-400 text-black font-extrabold text-[11px] shrink-0 cursor-pointer">
-                            Upgrade
-                        </button>
-                    </div>
-                ` : ''}
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <input id="courseTitleInput" type="text" placeholder="Course title..." class="sm:col-span-2 w-full bg-dark-900 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-brand-cyan">
-                    <input id="coursePriceInput" type="number" min="0" placeholder="Price (BDT)" class="w-full bg-dark-900 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-brand-cyan">
-                </div>
-                <textarea id="courseDescInput" rows="3" placeholder="Course description & what students will learn..." class="w-full bg-dark-900 border border-white/10 rounded-xl p-3.5 text-sm text-white focus:outline-none focus:border-brand-cyan"></textarea>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2.5 rounded-xl cursor-pointer hover:border-brand-cyan/50">
-                        <i class="fa-regular fa-image text-amber-300"></i>
-                        <span id="courseBannerFileLabel">Upload 16:9 Cover Banner</span>
-                        <input id="courseBannerFileInput" type="file" accept="image/*" class="hidden">
-                    </label>
-                    <input id="courseFirstLessonInput" type="text" placeholder="First lesson title / video link..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-cyan">
-                </div>
-                <img id="courseBannerPreviewImg" class="hidden w-full aspect-video object-cover rounded-xl border border-white/10 bg-black">
-                <div class="flex items-center justify-between gap-3">
-                    <span class="text-[11px] text-gray-400">Always published as <strong>Private</strong>. Share invite link in Messenger.</span>
-                    <button id="publishPrivateCourseBtn" type="button" onclick="publishPrivateCourseFromStudio()" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-cyan-400 text-dark-950 font-extrabold text-xs shadow-lg cursor-pointer hover:opacity-95 transition">
-                        Publish Private Course
-                    </button>
-                </div>
-            </div>
-        `;
-        const cBannerInput = document.getElementById('courseBannerFileInput');
-        if (cBannerInput) {
-            cBannerInput.onchange = () => {
-                const f = cBannerInput.files?.[0];
+                const f = imgInput.files?.[0];
                 if (!f) return;
-                const lbl = document.getElementById('courseBannerFileLabel');
+                const lbl = document.getElementById('communityPostImageLabel');
                 if (lbl) lbl.textContent = f.name;
-                const prev = document.getElementById('courseBannerPreviewImg');
+                const prev = document.getElementById('communityPostPreviewImg');
                 if (prev) {
                     prev.src = URL.createObjectURL(f);
                     prev.classList.remove('hidden');
@@ -483,7 +580,8 @@ window.publishPrivateCourseFromStudio = async function () {
         return;
     }
     if (containsNSFWText(title) || containsNSFWText(description)) {
-        showToast('NSFW / Prohibited text blocked!', 'error');
+        await _zynqraRecordAutoHiddenContent('courses', null, 'NSFW text in course');
+        showToast('NSFW / Prohibited text blocked & auto-hidden!', 'error');
         return;
     }
 
@@ -518,6 +616,8 @@ window.publishPrivateCourseFromStudio = async function () {
             bannerUrl: safeUrl(bannerUrl, ''),
             inviteToken,
             lessons,
+            isHidden: false,
+            moderationStatus: 'clean',
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
 
@@ -544,15 +644,13 @@ window.publishCommunityPost = async function () {
     let imgFile = imgEl?.files?.[0] || null;
 
     if (!postText && !imgFile) {
-        showToast('Write something or attach an image to publish!', 'error');
-        return;
-    }
-    if (containsNSFWText(postText)) {
-        showToast('NSFW / Prohibited text blocked!', 'error');
+        showToast('Write a caption or attach a photo to publish!', 'error');
         return;
     }
 
+    let flaggedNSFW = containsNSFWText(postText);
     let imageUrl = '';
+
     if (imgFile) {
         if (imgFile.size > 10 * 1024 * 1024) {
             showToast('Image must be under 10MB!', 'error');
@@ -563,8 +661,7 @@ window.publishCommunityPost = async function () {
         await new Promise((resolve) => {
             tempImg.onload = () => {
                 if (scanImageElementForNSFW(tempImg)) {
-                    showToast('NSFW image content detected and blocked!', 'error');
-                    imgFile = null;
+                    flaggedNSFW = true;
                 }
                 URL.revokeObjectURL(tempObjUrl);
                 resolve();
@@ -575,11 +672,9 @@ window.publishCommunityPost = async function () {
             };
             tempImg.src = tempObjUrl;
         });
-        if (!imgFile && !postText) return;
-        if (imgFile) {
-            showToast('Uploading post photo to Zynqra Cloud...');
-            imageUrl = await uploadFileToStorage(imgFile, 'posts');
-        }
+
+        showToast('Uploading post photo to Zynqra Cloud...');
+        imageUrl = await uploadFileToStorage(imgFile, 'posts');
     }
 
     const publisher = getActivePublisherIdentity(activeAuthUser);
@@ -593,15 +688,29 @@ window.publishCommunityPost = async function () {
         channelId: publisher.channelId,
         likesCount: 0,
         commentsCount: 0,
+        isHidden: flaggedNSFW,
+        moderationStatus: flaggedNSFW ? 'flagged_auto_hidden' : 'clean',
+        hiddenBy: flaggedNSFW ? 'system_nsfw' : null,
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
     };
 
     try {
-        await db.collection('posts').add(postPayload);
+        const docRef = await db.collection('posts').add(postPayload);
+        if (flaggedNSFW) {
+            await _zynqraRecordAutoHiddenContent('posts', docRef.id, 'NSFW post text or image');
+            showToast('Post auto-hidden for NSFW review. Admin can unhide in Moderation.', 'error');
+            return;
+        }
+
         if (textEl) textEl.value = '';
         if (imgEl) imgEl.value = '';
+        const prev = document.getElementById('communityPostPreviewImg');
+        if (prev) {
+            prev.src = '';
+            prev.classList.add('hidden');
+        }
         const lbl = document.getElementById('communityPostImageLabel');
-        if (lbl) lbl.textContent = 'Attach Cover / Photo (Max 10MB)';
+        if (lbl) lbl.textContent = 'Add Photo (Max 10MB)';
         showToast('Community post published!');
         switchPage('home');
     } catch (err) {
@@ -746,11 +855,6 @@ function setupUploadForm() {
             return;
         }
 
-        if (containsNSFWText(rawTitle)) {
-            showToast('Upload blocked: NSFW / Prohibited words are not allowed in title.', 'error');
-            return;
-        }
-
         const maxVideoSize = 500 * 1024 * 1024;
         if (videoFile.size > maxVideoSize) {
             showToast('Video file size must be under 500MB!', 'error');
@@ -758,13 +862,15 @@ function setupUploadForm() {
         }
 
         showToast('Scanning media safety & uploading to Zynqra Cloud...');
+        let flaggedNSFW = containsNSFWText(rawTitle);
+        let nsfwReason = flaggedNSFW ? 'NSFW title' : '';
+
         const isVideoNSFW = await scanVideoFileForNSFW(videoFile);
         if (isVideoNSFW) {
-            showToast('Upload blocked: Explicit / NSFW frames detected in video.', 'error');
-            return;
+            flaggedNSFW = true;
+            nsfwReason = nsfwReason || 'NSFW video frame';
         }
 
-        let thumbnailUrl = '';
         if (thumbnailFile) {
             if (thumbnailFile.size > 10 * 1024 * 1024) {
                 showToast('Thumbnail image must be under 10MB!', 'error');
@@ -775,8 +881,8 @@ function setupUploadForm() {
             await new Promise((resolve) => {
                 imgEl.onload = () => {
                     if (scanImageElementForNSFW(imgEl)) {
-                        showToast('Upload blocked: NSFW content detected in thumbnail.', 'error');
-                        thumbnailFile = null;
+                        flaggedNSFW = true;
+                        nsfwReason = nsfwReason || 'NSFW thumbnail';
                     }
                     URL.revokeObjectURL(tmpUrl);
                     resolve();
@@ -787,7 +893,6 @@ function setupUploadForm() {
                 };
                 imgEl.src = tmpUrl;
             });
-            if (!thumbnailFile) return;
         }
 
         const submitBtn = uploadForm.querySelector('button[type="submit"]');
@@ -807,6 +912,7 @@ function setupUploadForm() {
                 if (progressText) progressText.textContent = `${pct}%`;
             });
 
+            let thumbnailUrl = '';
             if (thumbnailFile) {
                 thumbnailUrl = await uploadFileToStorage(thumbnailFile, 'thumbnails');
             } else {
@@ -833,16 +939,29 @@ function setupUploadForm() {
                 dislikes: 0,
                 commentsCount: 0,
                 isShort: isShortFlag,
+                aspectRatio: isShortFlag ? '9:16' : '16:9',
                 durationSec: 60,
+                isHidden: flaggedNSFW,
+                moderationStatus: flaggedNSFW ? 'flagged_auto_hidden' : 'clean',
+                hiddenBy: flaggedNSFW ? 'system_nsfw' : null,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             };
 
-            await db.collection('videos').add(videoDoc);
+            const docRef = await db.collection('videos').add(videoDoc);
 
             uploadForm.reset();
             if (progressWrapper) progressWrapper.classList.add('hidden');
             if (progressBar) progressBar.style.width = '0%';
             if (progressText) progressText.textContent = '0%';
+
+            if (flaggedNSFW) {
+                await _zynqraRecordAutoHiddenContent('videos', docRef.id, nsfwReason || 'NSFW detected', {
+                    title: cleanTitle,
+                    isShort: isShortFlag
+                });
+                showToast('Upload auto-hidden for NSFW review. Admin can unhide in Moderation.', 'error');
+                return;
+            }
 
             showToast(isShortFlag ? 'Short published successfully!' : 'Video published successfully!');
             if (isShortFlag) {
@@ -862,6 +981,15 @@ function setupAgoraLiveEngine() {
     let broadcastTimerInterval = null;
     let broadcastSeconds = 0;
     let activeLiveDocId = null;
+    let unsubViewers = null;
+    let unsubComments = null;
+    let unsubStreamDoc = null;
+
+    const cleanupLiveListeners = () => {
+        if (typeof unsubViewers === 'function') { unsubViewers(); unsubViewers = null; }
+        if (typeof unsubComments === 'function') { unsubComments(); unsubComments = null; }
+        if (typeof unsubStreamDoc === 'function') { unsubStreamDoc(); unsubStreamDoc = null; }
+    };
 
     const engine = {
         isBroadcasting: false,
@@ -872,15 +1000,33 @@ function setupAgoraLiveEngine() {
                 return;
             }
             const titleEl = document.getElementById('liveStreamTitleInput');
+            const aspectRatio = document.getElementById('liveAspectRatioSelect')?.value || '16:9';
             const liveTitle = (titleEl?.value || `${activeAuthUser.displayName || 'Creator'} Live Stream`).trim();
-            if (containsNSFWText(liveTitle)) {
-                showToast('Live stream title contains restricted words!', 'error');
-                return;
-            }
+            const flaggedTitle = containsNSFWText(liveTitle);
 
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                const isPortrait = aspectRatio === '9:16';
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: isPortrait ? 720 : 1280 },
+                        height: { ideal: isPortrait ? 1280 : 720 },
+                        aspectRatio: isPortrait ? 9 / 16 : 16 / 9
+                    },
+                    audio: true
+                });
                 localStream = stream;
+
+                const camFrame = document.getElementById('agoraCameraFrame');
+                if (camFrame) {
+                    if (isPortrait) {
+                        camFrame.classList.remove('aspect-video', 'max-w-2xl');
+                        camFrame.classList.add('aspect-[9/16]', 'max-w-sm');
+                    } else {
+                        camFrame.classList.remove('aspect-[9/16]', 'max-w-sm');
+                        camFrame.classList.add('aspect-video', 'max-w-2xl');
+                    }
+                }
+
                 const videoEl = document.getElementById('agoraLocalPreviewVideo');
                 const placeholderEl = document.getElementById('agoraLivePlaceholder');
                 if (videoEl) {
@@ -901,20 +1047,76 @@ function setupAgoraLiveEngine() {
                 const publisher = getActivePublisherIdentity(activeAuthUser);
                 const liveDocRef = await db.collection('liveStreams').add({
                     title: sanitizeHTML(liveTitle),
+                    aspectRatio,
                     thumbnailUrl: safeUrl(thumbnailUrl, ''),
                     hostEmail: publisher.email,
                     hostName: publisher.name,
                     hostAvatar: publisher.avatar,
                     channelId: publisher.channelId,
                     viewersCount: 1,
+                    likesCount: 0,
+                    commentsCount: 0,
                     isLive: true,
+                    isHidden: flaggedTitle,
+                    moderationStatus: flaggedTitle ? 'flagged_auto_hidden' : 'clean',
                     startedAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
                 activeLiveDocId = liveDocRef.id;
                 this.isBroadcasting = true;
 
+                // Register host in viewers subcollection
+                const viewerKey = (activeAuthUser.uid || publisher.email || 'host').replace(/[^a-zA-Z0-9_-]/g, '_');
+                await liveDocRef.collection('viewers').doc(viewerKey).set({
+                    name: publisher.name,
+                    avatar: publisher.avatar || '',
+                    role: 'host',
+                    joinedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true }).catch(() => {});
+
+                if (flaggedTitle) {
+                    await _zynqraRecordAutoHiddenContent('liveStreams', activeLiveDocId, 'NSFW live title');
+                }
+
                 document.getElementById('startAgoraLiveBtn')?.classList.add('hidden');
                 document.getElementById('stopAgoraLiveBtn')?.classList.remove('hidden');
+                document.getElementById('agoraLiveEngagementPanel')?.classList.remove('hidden');
+
+                // Real-time viewers list
+                unsubViewers = liveDocRef.collection('viewers').onSnapshot((snap) => {
+                    const listEl = document.getElementById('liveViewersList');
+                    const countEl = document.getElementById('liveViewerCountBadge');
+                    if (countEl) countEl.textContent = String(snap.size);
+                    if (listEl) {
+                        const items = [];
+                        snap.forEach(doc => {
+                            const v = doc.data() || {};
+                            const avatarHtml = v.avatar
+                                ? `<img src="${safeUrl(v.avatar, '')}" class="w-6 h-6 rounded-full object-cover">`
+                                : `<div class="w-6 h-6 rounded-full bg-brand-cyan/20 text-brand-cyan flex items-center justify-center text-[10px] font-bold">${(v.name || 'U')[0]}</div>`;
+                            items.push(`<div class="flex items-center gap-2">${avatarHtml}<span class="truncate">${sanitizeHTML(v.name || 'Viewer')}</span></div>`);
+                        });
+                        listEl.innerHTML = items.join('') || '<div class="text-gray-500">No viewers yet</div>';
+                    }
+                }, () => {});
+
+                // Real-time likes count
+                unsubStreamDoc = liveDocRef.onSnapshot((snap) => {
+                    const d = snap.data() || {};
+                    const likesEl = document.getElementById('liveLikesCountText');
+                    if (likesEl) likesEl.textContent = String(d.likesCount || 0);
+                }, () => {});
+
+                // Real-time comments feed
+                unsubComments = liveDocRef.collection('comments').orderBy('createdAt', 'desc').limit(50).onSnapshot((snap) => {
+                    const feedEl = document.getElementById('liveCommentsFeed');
+                    if (!feedEl) return;
+                    const rows = [];
+                    snap.forEach(doc => {
+                        const c = doc.data() || {};
+                        rows.push(`<div class="bg-dark-800/80 rounded-lg px-2.5 py-1.5"><span class="font-bold text-brand-cyan">${sanitizeHTML(c.authorName || 'User')}:</span> <span>${sanitizeHTML(c.text || '')}</span></div>`);
+                    });
+                    feedEl.innerHTML = rows.join('') || '<div class="text-gray-500">No live comments yet</div>';
+                }, () => {});
 
                 broadcastSeconds = 0;
                 const timerEl = document.getElementById('liveBroadcastTimer');
@@ -926,12 +1128,37 @@ function setupAgoraLiveEngine() {
                     if (timerEl) timerEl.textContent = `${hrs}:${mins}:${secs}`;
                 }, 1000);
 
-                showToast('You are now LIVE!');
+                showToast(flaggedTitle ? 'Live started in auto-hidden moderation mode!' : 'You are now LIVE!');
             } catch (err) {
                 showToast('Could not access camera/microphone: ' + sanitizeHTML(err.message), 'error');
             }
         },
+        sendLike: async function () {
+            if (!activeLiveDocId) return;
+            await db.collection('liveStreams').doc(activeLiveDocId).update({
+                likesCount: firebase.firestore.FieldValue.increment(1)
+            }).catch(() => {});
+        },
+        sendComment: async function () {
+            if (!activeLiveDocId) return;
+            const input = document.getElementById('liveCommentInput');
+            const text = (input?.value || '').trim();
+            if (!text) return;
+            if (containsNSFWText(text)) {
+                showToast('Comment blocked by NSFW filter.', 'error');
+                return;
+            }
+            const activeAuthUser = firebase.auth().currentUser || currentUser;
+            const publisher = activeAuthUser ? getActivePublisherIdentity(activeAuthUser) : { name: 'Viewer' };
+            await db.collection('liveStreams').doc(activeLiveDocId).collection('comments').add({
+                authorName: publisher.name,
+                text: sanitizeHTML(text),
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            }).catch(() => {});
+            if (input) input.value = '';
+        },
         stopBroadcast: async function () {
+            cleanupLiveListeners();
             if (broadcastTimerInterval) {
                 clearInterval(broadcastTimerInterval);
                 broadcastTimerInterval = null;
@@ -956,6 +1183,7 @@ function setupAgoraLiveEngine() {
             this.isBroadcasting = false;
             document.getElementById('startAgoraLiveBtn')?.classList.remove('hidden');
             document.getElementById('stopAgoraLiveBtn')?.classList.add('hidden');
+            document.getElementById('agoraLiveEngagementPanel')?.classList.add('hidden');
             showToast('Live stream ended.');
         }
     };
@@ -964,7 +1192,7 @@ function setupAgoraLiveEngine() {
 }
 
 // =========================================================================
-// AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + COURSE TAB + NEXT BUTTON)
+// AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + NO COURSE TAB + NEXT BUTTON)
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
     _zynqraEnsureCourseTabAndNextHandler();
