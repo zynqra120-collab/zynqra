@@ -24,8 +24,9 @@ function ensureProMessengerFullscreenStyles() {
             position: fixed !important;
             inset: 0 !important;
             width: 100vw !important;
-            height: 100dvh !important;
-            max-height: 100dvh !important;
+            height: var(--zynqra-vv-height, 100dvh) !important;
+            max-height: var(--zynqra-vv-height, 100dvh) !important;
+            top: var(--zynqra-vv-top, 0px) !important;
             margin: 0 !important;
             padding: 0 !important;
             z-index: 9990 !important;
@@ -53,16 +54,37 @@ function ensureProMessengerFullscreenStyles() {
     document.head.appendChild(style);
 }
 
+// কীবোর্ড খুললেও হেডার উপরে স্থির রাখতে ও ইনপুট বার ঠিক কীবোর্ডের উপরে রাখতে VisualViewport ফিক্স
+function attachProKeyboardViewportFix() {
+    if (window._proVvAttached || !window.visualViewport) return;
+    window._proVvAttached = true;
+    const syncViewport = () => {
+        const vv = window.visualViewport;
+        if (!vv) return;
+        document.documentElement.style.setProperty('--zynqra-vv-height', `${vv.height}px`);
+        document.documentElement.style.setProperty('--zynqra-vv-top', `${vv.offsetTop || 0}px`);
+        const msgBox = document.getElementById('proChatMessagesBox');
+        if (msgBox && document.getElementById('messengerActiveThreadView')?.classList.contains('flex')) {
+            requestAnimationFrame(() => { msgBox.scrollTop = msgBox.scrollHeight; });
+        }
+    };
+    window.visualViewport.addEventListener('resize', syncViewport);
+    window.visualViewport.addEventListener('scroll', syncViewport);
+    syncViewport();
+}
+
 const PRO_BLOCKED_KEY = 'zynqra_pro_blocked_users_v1';
 const PRO_PREFS_KEY = 'zynqra_pro_messenger_prefs_v1';
 const PRO_LOCAL_REQ_KEY = 'zynqra_pending_requests_inbox_v1';
 const PRO_ACCEPTED_BRIDGE_KEY = 'zynqra_accepted_requests_v1';
+const PRO_24H_MS = 24 * 60 * 60 * 1000;
 let _proMediaRecorder = null;
 let _proAudioChunks = [];
 let _proIsRecording = false;
 let _proReplyTarget = null;
 let _proReqBadgeUnsub1 = null;
 let _proReqBadgeUnsub2 = null;
+let _proCallFacingMode = 'user';
 
 const PRO_CHAT_THEMES = {
     cyan:    { name: 'Cyan Neon',    mineBg: '#00f2fe', mineText: '#090d16', peerBg: '#1e293b', peerText: '#f8fafc', accent: '#00f2fe' },
@@ -76,6 +98,20 @@ const PRO_CHAT_THEMES = {
 
 function _proNormEmail(email) {
     return String(email || '').toLowerCase().trim();
+}
+
+function _proTimestampMs(ts) {
+    if (!ts) return 0;
+    if (typeof ts.toMillis === 'function') return ts.toMillis();
+    if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+    if (typeof ts === 'number') return ts;
+    return 0;
+}
+
+function _proIsWithin24h(ts) {
+    const ms = _proTimestampMs(ts);
+    if (!ms) return true;
+    return (Date.now() - ms) <= PRO_24H_MS;
 }
 
 function _proSyncAcceptedBridge(myEmail, peerEmail, add) {
@@ -130,14 +166,18 @@ function _proGetPrefs(myEmail) {
     try {
         const me = _proNormEmail(myEmail);
         const raw = JSON.parse(localStorage.getItem(PRO_PREFS_KEY) || '{}');
+        const p = raw?.[me] || {};
         return {
-            activeStatus: raw?.[me]?.activeStatus !== false,
-            safetyFilter: raw?.[me]?.safetyFilter !== false,
-            blockUnknownRequests: raw?.[me]?.blockUnknownRequests === true,
-            theme: PRO_CHAT_THEMES[raw?.[me]?.theme] ? raw[me].theme : 'cyan'
+            activeStatus: p.activeStatus !== false,
+            safetyFilter: p.safetyFilter !== false,
+            blockUnknownRequests: p.blockUnknownRequests === true,
+            theme: PRO_CHAT_THEMES[p.theme] ? p.theme : 'cyan',
+            storyPrivacy: ['all', 'custom_allow', 'hide_from'].includes(p.storyPrivacy) ? p.storyPrivacy : 'all',
+            storyAllowList: Array.isArray(p.storyAllowList) ? p.storyAllowList.map(_proNormEmail).filter(Boolean) : [],
+            storyHideList: Array.isArray(p.storyHideList) ? p.storyHideList.map(_proNormEmail).filter(Boolean) : []
         };
     } catch (e) {
-        return { activeStatus: true, safetyFilter: true, blockUnknownRequests: false, theme: 'cyan' };
+        return { activeStatus: true, safetyFilter: true, blockUnknownRequests: false, theme: 'cyan', storyPrivacy: 'all', storyAllowList: [], storyHideList: [] };
     }
 }
 
@@ -149,6 +189,23 @@ function _proSavePrefs(myEmail, prefs) {
         raw[me] = prefs;
         localStorage.setItem(PRO_PREFS_KEY, JSON.stringify(raw));
     } catch (e) {}
+}
+
+function _proCanViewStory(story, viewerEmail) {
+    const viewer = _proNormEmail(viewerEmail);
+    const owner = _proNormEmail(story?.email);
+    if (!viewer || !owner) return false;
+    if (viewer === owner) return true;
+    const privacy = story?.privacy || 'all';
+    if (privacy === 'custom_allow') {
+        const allowed = Array.isArray(story?.allowedViewers) ? story.allowedViewers.map(_proNormEmail) : [];
+        return allowed.includes(viewer);
+    }
+    if (privacy === 'hide_from') {
+        const hidden = Array.isArray(story?.hiddenFrom) ? story.hiddenFrom.map(_proNormEmail) : [];
+        return !hidden.includes(viewer);
+    }
+    return true;
 }
 
 function _proReadLocalInboxRequests(myEmail) {
@@ -282,6 +339,7 @@ function updateMessengerRequestBadges() {
 // =========================================================================
 function buildProMessengerUI() {
     ensureProMessengerFullscreenStyles();
+    attachProKeyboardViewportFix();
     const pageMessenger = document.getElementById('page-messenger');
     if (!pageMessenger || pageMessenger.dataset.proBuilt === 'true') return;
     pageMessenger.dataset.proBuilt = 'true';
@@ -320,18 +378,18 @@ function buildProMessengerUI() {
             </div>
 
             <!-- Notes & Stories Strip -->
-            <div id="proNotesStoriesBar" class="flex items-center space-x-3 px-4 py-2.5 overflow-x-auto border-b border-white/5 bg-[#0d1322] shrink-0"></div>
+            <div id="proNotesStoriesBar" class="flex items-center space-x-2.5 px-4 py-2.5 overflow-x-auto border-b border-white/5 bg-[#0d1322] shrink-0"></div>
 
-            <!-- Active Friends Strip -->
-            <div id="proActiveFriendsBar" class="flex items-center space-x-3 px-4 py-3 overflow-x-auto border-b border-white/5 shrink-0"></div>
+            <!-- Active Friends Strip (with floating Note bubbles) -->
+            <div id="proActiveFriendsBar" class="flex items-end space-x-3 px-4 pt-5 pb-3 overflow-x-auto border-b border-white/5 shrink-0"></div>
 
             <!-- Conversations & Groups List -->
             <div id="proMessengerThreadsList" class="flex-1 overflow-y-auto divide-y divide-white/5 pb-6"></div>
         </div>
 
-        <!-- 2. ACTIVE CHAT THREAD VIEW (WITH AUDIO CALL, VIDEO CALL & ⋮ MORE MENU) -->
+        <!-- 2. ACTIVE CHAT THREAD VIEW (FIXED HEADER + SCROLLABLE MESSAGES + AUDIO/VIDEO/⋮) -->
         <div id="messengerActiveThreadView" class="hidden flex-col w-full h-full bg-[#0b0f19] text-white overflow-hidden">
-            <div class="relative flex items-center justify-between px-3 py-2.5 border-b border-white/10 bg-[#0f172a] shrink-0">
+            <div class="relative flex items-center justify-between px-3 py-2.5 border-b border-white/10 bg-[#0f172a] shrink-0 z-20">
                 <div class="flex items-center space-x-2.5 min-w-0">
                     <button type="button" id="proBackToInboxBtn" class="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer shrink-0">
                         <i class="fa-solid fa-chevron-left text-sm"></i>
@@ -378,8 +436,8 @@ function buildProMessengerUI() {
                 </div>
             </div>
 
-            <!-- Messages Feed -->
-            <div id="proChatMessagesBox" class="flex-1 overflow-y-auto p-3.5 space-y-3"></div>
+            <!-- Messages Feed (Flex-1 Scrollable) -->
+            <div id="proChatMessagesBox" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-3"></div>
 
             <!-- Live Typing Indicator -->
             <div id="proTypingIndicatorBar" class="hidden px-4 py-1.5 flex items-center space-x-2 text-xs text-brand-cyan shrink-0">
@@ -563,9 +621,11 @@ function buildProMessengerUI() {
                             type: 'audio', mediaUrl: url, text: '', timestamp: firebase.firestore.FieldValue.serverTimestamp()
                         });
                     } else {
-                        const roomId = [myEmail, window._proActivePeer.email].sort().join('_');
+                        const peerEmail = _proNormEmail(window._proActivePeer.email);
+                        const roomId = [myEmail, peerEmail].sort().join('_');
                         await db.collection("messages").add({
-                            roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar, receiver: window._proActivePeer.email,
+                            roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar, receiver: peerEmail,
+                            participants: [myEmail, peerEmail],
                             type: 'audio', mediaUrl: url, text: '', seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
                         });
                     }
@@ -650,7 +710,8 @@ function buildProMessengerUI() {
 
             await db.collection("messages").add({
                 roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar,
-                receiver: peerEmail, type: 'text', text, replyTo: replyData, seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                receiver: peerEmail, participants: [myEmail, peerEmail],
+                type: 'text', text, replyTo: replyData, seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
 
             const reqRef = db.collection("message_requests").doc(roomId);
@@ -686,9 +747,11 @@ function buildProMessengerUI() {
                 type: mediaType, mediaUrl: url, text: '', timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
         } else {
-            const roomId = [myEmail, window._proActivePeer.email].sort().join('_');
+            const peerEmail = _proNormEmail(window._proActivePeer.email);
+            const roomId = [myEmail, peerEmail].sort().join('_');
             await db.collection("messages").add({
-                roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar, receiver: window._proActivePeer.email,
+                roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar, receiver: peerEmail,
+                participants: [myEmail, peerEmail],
                 type: mediaType, mediaUrl: url, text: '', seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
         }
@@ -783,13 +846,13 @@ function openProMessageActionSheet(docId, msgData, isMine, isGroup) {
 }
 
 // =========================================================================
-// NOTES & STORIES MODALS
+// NOTES & STORIES (24H EXPIRY, VIEWS TRACKING, 2-COL GRID PAGE, PRIVACY)
 // =========================================================================
 async function openProNoteModal() {
     const activeAuth = firebase.auth().currentUser || currentUser;
     if (!activeAuth) return;
     const myEmail = _proNormEmail(activeAuth.email);
-    const noteText = prompt('Share a short note (up to 60 chars):');
+    const noteText = prompt('Share a short note (stays for 24h, up to 60 chars):');
     if (noteText === null) return;
     const clean = _proEscapeHtml(noteText.trim().slice(0, 60));
     await db.collection("messenger_notes").doc(myEmail).set({
@@ -797,39 +860,150 @@ async function openProNoteModal() {
         name: currentUser?.name || myEmail.split('@')[0],
         avatar: _proSafeUrl(currentUser?.avatar || activeAuth.photoURL, 'https://picsum.photos/seed/user/100/100'),
         note: clean,
+        createdAtMs: Date.now(),
+        expiresAtMs: Date.now() + PRO_24H_MS,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true }).catch(() => {});
-    showToast(clean ? 'Note updated!' : 'Note cleared.');
+    showToast(clean ? 'Note updated (24h)!' : 'Note cleared.');
     renderProMessengerInbox();
 }
 
 async function openProStoryModal() {
     const activeAuth = firebase.auth().currentUser || currentUser;
     if (!activeAuth) return;
+    const myEmail = _proNormEmail(activeAuth.email);
+    const prefs = _proGetPrefs(myEmail);
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*,video/*';
     input.onchange = async (e) => {
         const file = e.target.files[0];
         if (!file) return;
-        showToast('Uploading story...');
+        showToast('Uploading story (24h)...');
         const url = await uploadMediaToCloudflareR2(file, 'messenger_stories');
-        const myEmail = _proNormEmail(activeAuth.email);
         await db.collection("messenger_stories").add({
             email: myEmail,
             name: currentUser?.name || myEmail.split('@')[0],
             avatar: _proSafeUrl(currentUser?.avatar || activeAuth.photoURL, 'https://picsum.photos/seed/user/100/100'),
             mediaUrl: url,
             type: file.type.startsWith('video/') ? 'video' : 'image',
+            privacy: prefs.storyPrivacy || 'all',
+            allowedViewers: prefs.storyAllowList || [],
+            hiddenFrom: prefs.storyHideList || [],
+            viewers: [],
+            viewsCount: 0,
+            createdAtMs: Date.now(),
+            expiresAtMs: Date.now() + PRO_24H_MS,
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
-        showToast('Story shared!');
+        showToast('Story shared (visible for 24h)!');
         renderProMessengerInbox();
     };
     input.click();
 }
 
-function viewProStoryModal(story) {
+async function openProStoriesPage() {
+    const activeAuth = firebase.auth().currentUser || currentUser;
+    if (!activeAuth) { if (typeof openEasyAuthModal === 'function') openEasyAuthModal('login'); return; }
+    const myEmail = _proNormEmail(activeAuth.email);
+
+    let page = document.getElementById('proStoriesGridPage');
+    if (!page) {
+        page = document.createElement('div');
+        page.id = 'proStoriesGridPage';
+        page.className = 'fixed inset-0 bg-[#0b0f19] z-[99995] flex flex-col text-white';
+        document.body.appendChild(page);
+    }
+    page.classList.remove('hidden');
+    page.innerHTML = `
+        <div class="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#0f172a] shrink-0">
+            <div class="flex items-center gap-2.5">
+                <button type="button" id="closeStoriesGridBtn" class="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer">
+                    <i class="fa-solid fa-chevron-left text-sm"></i>
+                </button>
+                <h2 class="text-base font-black text-white">Stories & Views</h2>
+            </div>
+            <button type="button" id="storiesGridAddBtn" class="w-9 h-9 rounded-full bg-brand-cyan text-dark-950 flex items-center justify-center font-black cursor-pointer" title="Add Story">
+                <i class="fa-solid fa-plus text-sm"></i>
+            </button>
+        </div>
+        <div id="storiesGridContainer" class="flex-1 overflow-y-auto p-3 grid grid-cols-2 gap-3 content-start">
+            <p class="col-span-2 text-center text-xs text-gray-400 py-8">Loading stories...</p>
+        </div>
+    `;
+    page.querySelector('#closeStoriesGridBtn').onclick = () => page.classList.add('hidden');
+    page.querySelector('#storiesGridAddBtn').onclick = () => { page.classList.add('hidden'); openProStoryModal(); };
+
+    let stories = [];
+    try {
+        const sSnap = await db.collection("messenger_stories").limit(40).get();
+        sSnap.forEach(d => {
+            const data = d.data() || {};
+            if (!_proIsWithin24h(data.createdAtMs || data.createdAt)) {
+                d.ref.delete().catch(() => {});
+                return;
+            }
+            if (_proCanViewStory(data, myEmail)) {
+                stories.push({ id: d.id, ...data });
+            }
+        });
+        stories.sort((a, b) => (b.createdAtMs || _proTimestampMs(b.createdAt)) - (a.createdAtMs || _proTimestampMs(a.createdAt)));
+    } catch (e) {}
+
+    const grid = page.querySelector('#storiesGridContainer');
+    if (stories.length === 0) {
+        grid.innerHTML = `
+            <div class="col-span-2 text-center py-12 space-y-3">
+                <p class="text-xs text-gray-400">No active stories in the last 24 hours.</p>
+                <button type="button" id="emptyAddStoryBtn" class="bg-brand-cyan text-dark-950 font-black px-4 py-2 rounded-full text-xs cursor-pointer">+ Add Story</button>
+            </div>
+        `;
+        grid.querySelector('#emptyAddStoryBtn').onclick = () => { page.classList.add('hidden'); openProStoryModal(); };
+        return;
+    }
+
+    grid.innerHTML = stories.map((st, idx) => {
+        const viewCount = Array.isArray(st.viewers) ? st.viewers.length : (st.viewsCount || 0);
+        return `
+            <div data-grid-story-idx="${idx}" class="relative aspect-[9/14] rounded-2xl overflow-hidden bg-dark-900 border border-white/10 cursor-pointer group">
+                ${st.type === 'video'
+                    ? `<video src="${_proEscapeAttr(st.mediaUrl)}" muted playsinline class="w-full h-full object-cover"></video>`
+                    : `<img src="${_proEscapeAttr(st.mediaUrl)}" class="w-full h-full object-cover">`}
+                <div class="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/40"></div>
+                <div class="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
+                    <span class="px-2 py-0.5 rounded-full bg-black/60 text-[10px] font-bold text-white flex items-center gap-1">
+                        <i class="fa-solid fa-eye text-brand-cyan"></i>${viewCount} Views
+                    </span>
+                </div>
+                <div class="absolute bottom-2 left-2 right-2 flex items-center gap-2">
+                    <img src="${_proEscapeAttr(_proSafeUrl(st.avatar, 'https://picsum.photos/seed/user/100/100'))}" class="w-7 h-7 rounded-full object-cover border border-brand-cyan shrink-0">
+                    <p class="text-[11px] font-bold text-white truncate">${_proEscapeHtml(st.name || st.email)}</p>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    grid.querySelectorAll('[data-grid-story-idx]').forEach(card => {
+        card.onclick = () => viewProStoryModal(stories[Number(card.getAttribute('data-grid-story-idx'))]);
+    });
+}
+
+async function viewProStoryModal(story) {
+    const activeAuth = firebase.auth().currentUser || currentUser;
+    const myEmail = _proNormEmail(activeAuth?.email);
+    const viewers = Array.isArray(story.viewers) ? [...story.viewers] : [];
+
+    // ভিউ রেকর্ড করা
+    if (story.id && myEmail && _proNormEmail(story.email) !== myEmail && !viewers.includes(myEmail)) {
+        viewers.push(myEmail);
+        story.viewers = viewers;
+        story.viewsCount = viewers.length;
+        db.collection("messenger_stories").doc(story.id).update({
+            viewers: firebase.firestore.FieldValue.arrayUnion(myEmail),
+            viewsCount: viewers.length
+        }).catch(() => {});
+    }
+
     let modal = document.getElementById('proStoryViewerModal');
     if (!modal) {
         modal = document.createElement('div');
@@ -837,14 +1011,21 @@ function viewProStoryModal(story) {
         modal.className = 'fixed inset-0 bg-black/95 z-[99997] flex flex-col items-center justify-center p-4';
         document.body.appendChild(modal);
     }
+    const isOwner = myEmail && _proNormEmail(story.email) === myEmail;
     modal.innerHTML = `
         <div class="w-full max-w-md flex flex-col gap-3">
             <div class="flex items-center justify-between text-white">
                 <div class="flex items-center gap-2">
                     <img src="${_proEscapeAttr(_proSafeUrl(story.avatar, 'https://picsum.photos/seed/user/100/100'))}" class="w-9 h-9 rounded-full object-cover">
-                    <span class="text-xs font-bold">${_proEscapeHtml(story.name || story.email)}</span>
+                    <div>
+                        <span class="text-xs font-bold block">${_proEscapeHtml(story.name || story.email)}</span>
+                        <span class="text-[10px] text-cyan-300"><i class="fa-solid fa-eye mr-1"></i>${viewers.length} Views</span>
+                    </div>
                 </div>
-                <button type="button" id="closeProStoryViewer" class="w-8 h-8 rounded-full bg-white/15 text-white font-black cursor-pointer">×</button>
+                <div class="flex items-center gap-2">
+                    ${isOwner ? `<button type="button" id="deleteProStoryBtn" class="px-2.5 h-8 rounded-full bg-red-600/80 text-white text-[10px] font-bold cursor-pointer">Delete</button>` : ''}
+                    <button type="button" id="closeProStoryViewer" class="w-8 h-8 rounded-full bg-white/15 text-white font-black cursor-pointer">×</button>
+                </div>
             </div>
             <div class="rounded-2xl overflow-hidden bg-black border border-white/15">
                 ${story.type === 'video'
@@ -855,6 +1036,16 @@ function viewProStoryModal(story) {
     `;
     modal.classList.remove('hidden');
     modal.querySelector('#closeProStoryViewer').onclick = () => modal.classList.add('hidden');
+    const delBtn = modal.querySelector('#deleteProStoryBtn');
+    if (delBtn && story.id) {
+        delBtn.onclick = async () => {
+            await db.collection("messenger_stories").doc(story.id).delete().catch(() => {});
+            modal.classList.add('hidden');
+            showToast('Story deleted.');
+            renderProMessengerInbox();
+            if (!document.getElementById('proStoriesGridPage')?.classList.contains('hidden')) openProStoriesPage();
+        };
+    }
 }
 
 // =========================================================================
@@ -1078,8 +1269,8 @@ async function openCreateGroupModal() {
 }
 window.openCreateGroupModal = openCreateGroupModal;
 
-// Settings Sub-Page Drawer (আলাদা পেজের মতো করে খুলে)
-function openProSettingsSubPage(section, myEmail, pendingList, prefs) {
+// Settings Sub-Page Drawer (আলাদা পেজের মতো করে খুলে + Custom Story Privacy)
+async function openProSettingsSubPage(section, myEmail, pendingList, prefs) {
     let sub = document.getElementById('zynqraSettingsSubPage');
     if (!sub) {
         sub = document.createElement('div');
@@ -1138,11 +1329,49 @@ function openProSettingsSubPage(section, myEmail, pendingList, prefs) {
             </div>
         `;
     } else {
-        title = 'Message Safety Filter';
+        title = 'Safety & Story Privacy';
+        let users = [];
+        try {
+            if (typeof getCachedOrFetchAllUsers === 'function') users = await getCachedOrFetchAllUsers(false);
+        } catch (e) {}
+        if (!Array.isArray(users) || users.length === 0) {
+            try {
+                const uSnap = await db.collection("users").limit(40).get();
+                users = uSnap.docs.map(d => ({ email: d.id, ...d.data() }));
+            } catch (e) {}
+        }
+        const otherUsers = (users || []).filter(u => _proNormEmail(u.email) && _proNormEmail(u.email) !== myEmail);
+        const selMode = prefs.storyPrivacy || 'all';
+        const checkedSet = new Set(selMode === 'hide_from' ? (prefs.storyHideList || []) : (prefs.storyAllowList || []));
+
         bodyHtml = `
             <div class="bg-dark-900 border border-white/10 rounded-2xl p-4 flex items-center justify-between">
                 <div><p class="text-sm font-bold">Safety Filter</p><p class="text-xs text-gray-400">Filter spam and unsafe messages</p></div>
                 <button type="button" id="subToggleSafety" class="px-4 py-2 rounded-xl bg-brand-cyan text-dark-950 font-black text-xs cursor-pointer">${prefs.safetyFilter ? 'Turn OFF' : 'Turn ON'}</button>
+            </div>
+
+            <div class="bg-dark-900 border border-white/10 rounded-2xl p-4 space-y-3">
+                <div>
+                    <p class="text-sm font-bold text-brand-cyan">Custom Story Privacy</p>
+                    <p class="text-xs text-gray-400">Choose who can see your 24h stories</p>
+                </div>
+                <select id="subStoryPrivacyMode" class="w-full bg-dark-800 border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-brand-cyan">
+                    <option value="all" ${selMode === 'all' ? 'selected' : ''}>Everyone / All Friends</option>
+                    <option value="custom_allow" ${selMode === 'custom_allow' ? 'selected' : ''}>Only Share With (Custom Select)</option>
+                    <option value="hide_from" ${selMode === 'hide_from' ? 'selected' : ''}>Hide Story From (Custom Select)</option>
+                </select>
+                <div id="subStoryPrivacyUsersWrap" class="${selMode === 'all' ? 'hidden' : ''} space-y-1.5 max-h-56 overflow-y-auto pt-1">
+                    ${otherUsers.map(u => {
+                        const em = _proNormEmail(u.email);
+                        return `
+                            <label class="flex items-center justify-between bg-dark-800 px-3 py-2 rounded-xl border border-white/10 cursor-pointer">
+                                <span class="text-xs font-bold text-white truncate">${_proEscapeHtml(u.name || em)}</span>
+                                <input type="checkbox" value="${_proEscapeAttr(em)}" class="sub-story-privacy-cb accent-brand-cyan w-4 h-4" ${checkedSet.has(em) ? 'checked' : ''}>
+                            </label>
+                        `;
+                    }).join('')}
+                </div>
+                <button type="button" id="subSaveStoryPrivacyBtn" class="w-full bg-brand-cyan text-dark-950 font-black py-2.5 rounded-xl text-xs cursor-pointer">Save Story Privacy</button>
             </div>
         `;
     }
@@ -1167,6 +1396,25 @@ function openProSettingsSubPage(section, myEmail, pendingList, prefs) {
     if (tAct) tAct.onclick = () => { _proSavePrefs(myEmail, { ...prefs, activeStatus: !prefs.activeStatus }); openProSettingsSubPage('activeStatus', myEmail, pendingList, _proGetPrefs(myEmail)); };
     const tSaf = sub.querySelector('#subToggleSafety');
     if (tSaf) tSaf.onclick = () => { _proSavePrefs(myEmail, { ...prefs, safetyFilter: !prefs.safetyFilter }); openProSettingsSubPage('safety', myEmail, pendingList, _proGetPrefs(myEmail)); };
+
+    const privSelect = sub.querySelector('#subStoryPrivacyMode');
+    const privWrap = sub.querySelector('#subStoryPrivacyUsersWrap');
+    if (privSelect && privWrap) {
+        privSelect.onchange = () => { privWrap.classList.toggle('hidden', privSelect.value === 'all'); };
+    }
+    const savePrivBtn = sub.querySelector('#subSaveStoryPrivacyBtn');
+    if (savePrivBtn && privSelect) {
+        savePrivBtn.onclick = () => {
+            const mode = privSelect.value;
+            const selected = [];
+            sub.querySelectorAll('.sub-story-privacy-cb:checked').forEach(cb => selected.push(_proNormEmail(cb.value)));
+            const nextPrefs = { ..._proGetPrefs(myEmail), storyPrivacy: mode };
+            if (mode === 'custom_allow') nextPrefs.storyAllowList = selected;
+            if (mode === 'hide_from') nextPrefs.storyHideList = selected;
+            _proSavePrefs(myEmail, nextPrefs);
+            showToast('Story privacy saved!');
+        };
+    }
 }
 
 async function openProMessagingSettings() {
@@ -1287,7 +1535,7 @@ async function openProMessagingSettings() {
                     </div>
                 </button>
                 <button type="button" id="settOpenSafetyPageBtn" class="w-full bg-dark-900 border border-white/10 rounded-xl p-3.5 flex items-center justify-between cursor-pointer hover:border-brand-cyan">
-                    <span class="text-sm font-bold text-white">Safety Filter</span>
+                    <span class="text-sm font-bold text-white">Safety & Story Privacy</span>
                     <div class="flex items-center gap-2">
                         <span class="text-xs font-bold text-cyan-300">${prefs.safetyFilter ? 'ON' : 'OFF'}</span>
                         <i class="fa-solid fa-chevron-right text-gray-500 text-xs"></i>
@@ -1394,37 +1642,53 @@ async function renderProMessengerInbox(searchFilter = '') {
         return em && em !== myEmail && !blockedSet.has(em);
     });
 
+    // ২৪ ঘণ্টার Notes ম্যাপ (যাতে প্রোফাইলের উপর ছোট বাবল হিসেবে দেখায়)
+    const notesMap = new Map();
+    try {
+        const nSnap = await db.collection("messenger_notes").limit(40).get();
+        nSnap.forEach(d => {
+            const data = d.data() || {};
+            if (!data.note) return;
+            if (!_proIsWithin24h(data.createdAtMs || data.updatedAt)) {
+                d.ref.delete().catch(() => {});
+                return;
+            }
+            notesMap.set(_proNormEmail(data.email || d.id), data.note);
+        });
+    } catch (e) {}
+
     if (notesStoriesBar) {
-        let stories = [];
+        let activeStories = [];
         try {
-            const sSnap = await db.collection("messenger_stories").limit(12).get();
-            sSnap.forEach(d => stories.push({ id: d.id, ...d.data() }));
+            const sSnap = await db.collection("messenger_stories").limit(20).get();
+            sSnap.forEach(d => {
+                const data = d.data() || {};
+                if (!_proIsWithin24h(data.createdAtMs || data.createdAt)) {
+                    d.ref.delete().catch(() => {});
+                    return;
+                }
+                if (_proCanViewStory(data, myEmail)) {
+                    activeStories.push({ id: d.id, ...data });
+                }
+            });
         } catch (e) {}
-        let myNote = '';
-        try {
-            const nDoc = await db.collection("messenger_notes").doc(myEmail).get();
-            if (nDoc.exists) myNote = nDoc.data()?.note || '';
-        } catch (e) {}
+        const myNote = notesMap.get(myEmail) || '';
 
         notesStoriesBar.innerHTML = `
             <button type="button" id="proAddNoteChip" class="shrink-0 px-3 py-1.5 rounded-full bg-brand-cyan/15 border border-brand-cyan/40 text-brand-cyan text-[11px] font-bold cursor-pointer">
                 <i class="fa-solid fa-note-sticky mr-1"></i>${myNote ? _proEscapeHtml(myNote) : 'Add Note'}
             </button>
             <button type="button" id="proAddStoryChip" class="shrink-0 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold cursor-pointer">
-                <i class="fa-solid fa-circle-plus mr-1"></i>Add Story
+                <i class="fa-solid fa-plus mr-1"></i>Add Story
             </button>
-        ` + stories.map((st, idx) => `
-            <button type="button" data-story-idx="${idx}" class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-cyan-400/40 text-[11px] font-bold text-white cursor-pointer">
-                <img src="${_proEscapeAttr(_proSafeUrl(st.avatar, 'https://picsum.photos/seed/user/100/100'))}" class="w-5 h-5 rounded-full object-cover">
-                <span class="truncate max-w-[80px]">${_proEscapeHtml(st.name || 'Story')}</span>
+            <button type="button" id="proOpenStoriesPageBtn" class="shrink-0 px-3 py-1.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[11px] font-bold cursor-pointer">
+                <i class="fa-solid fa-eye mr-1"></i>Views (${activeStories.length})
             </button>
-        `).join('');
+        `;
 
         document.getElementById('proAddNoteChip').onclick = openProNoteModal;
         document.getElementById('proAddStoryChip').onclick = openProStoryModal;
-        notesStoriesBar.querySelectorAll('[data-story-idx]').forEach(btn => {
-            btn.onclick = () => viewProStoryModal(stories[Number(btn.getAttribute('data-story-idx'))]);
-        });
+        document.getElementById('proOpenStoriesPageBtn').onclick = openProStoriesPage;
     }
 
     if (activeBar) {
@@ -1436,9 +1700,12 @@ async function renderProMessengerInbox(searchFilter = '') {
                 <span class="text-[10px] font-bold text-brand-cyan">New Group</span>
             </div>
         ` + otherUsers.slice(0, 15).map(u => {
+            const em = _proNormEmail(u.email);
+            const noteText = notesMap.get(em) || '';
             const online = typeof isUserOnline === 'function' ? isUserOnline(u.lastSeen) : false;
             return `
-                <div class="flex flex-col items-center space-y-1 shrink-0 cursor-pointer w-14" data-peer-email="${_proEscapeAttr(u.email)}">
+                <div class="relative flex flex-col items-center space-y-1 shrink-0 cursor-pointer w-16" data-peer-email="${_proEscapeAttr(u.email)}">
+                    ${noteText ? `<div class="absolute -top-4 left-1/2 -translate-x-1/2 max-w-[68px] truncate px-2 py-0.5 rounded-full bg-dark-800 border border-brand-cyan/50 text-[9px] font-bold text-white shadow z-10">${_proEscapeHtml(noteText)}</div>` : ''}
                     <div class="relative">
                         <img src="${_proEscapeAttr(_proSafeUrl(u.avatar, 'https://picsum.photos/seed/user/100/100'))}" class="w-12 h-12 rounded-full object-cover border border-white/15">
                         ${online ? '<span class="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 border-2 border-[#0b0f19] rounded-full"></span>' : ''}
@@ -1588,7 +1855,12 @@ window.openChatWithUser = async function (peerEmail) {
         const docs = snap.docs.slice().sort((a, b) => (a.data().timestamp?.seconds || 0) - (b.data().timestamp?.seconds || 0));
         docs.forEach(doc => {
             const m = doc.data();
-            const isMine = _proNormEmail(m.sender) === myEmail;
+            const sender = _proNormEmail(m.sender);
+            const receiver = _proNormEmail(m.receiver);
+            // 1-to-1 প্রাইভেসি গার্ড: তৃতীয় কোনো ব্যক্তি দেখতে পারবে না
+            if (myEmail !== sender && myEmail !== receiver) return;
+
+            const isMine = sender === myEmail;
             if (!isMine && m.seen === false) {
                 doc.ref.update({ seen: true }).catch(() => {});
             }
@@ -1678,7 +1950,7 @@ function openProGroupThread(groupObj) {
 }
 
 // =========================================================================
-// 5. FULL WEBRTC AUDIO & VIDEO CALLING ENGINE
+// 5. FULL WEBRTC AUDIO & VIDEO CALLING ENGINE (WITH CAMERA SWITCH)
 // =========================================================================
 function ensureCallModalsExist() {
     if (!document.getElementById('zynqraIncomingCallModal')) {
@@ -1727,14 +1999,17 @@ function ensureCallModalsExist() {
                 <video id="localCallVideo" autoplay muted playsinline class="w-28 h-40 object-cover rounded-2xl border-2 border-brand-cyan absolute bottom-3 right-3 bg-black shadow-xl"></video>
             </div>
 
-            <div class="flex items-center justify-center space-x-5 pb-3 z-10">
-                <button type="button" id="toggleCallMicBtn" class="w-12 h-12 rounded-full bg-dark-800 hover:bg-dark-700 text-white flex items-center justify-center cursor-pointer border border-white/15">
+            <div class="flex items-center justify-center space-x-4 pb-3 z-10">
+                <button type="button" id="toggleCallMicBtn" class="w-12 h-12 rounded-full bg-dark-800 hover:bg-dark-700 text-white flex items-center justify-center cursor-pointer border border-white/15" title="Mute/Unmute">
                     <i class="fa-solid fa-microphone text-base"></i>
                 </button>
-                <button type="button" id="endActiveCallBtn" class="w-14 h-14 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center cursor-pointer shadow-xl">
+                <button type="button" id="switchCallCameraBtn" class="w-12 h-12 rounded-full bg-dark-800 hover:bg-dark-700 text-brand-cyan flex items-center justify-center cursor-pointer border border-white/15" title="Switch Front/Back Camera">
+                    <i class="fa-solid fa-camera-rotate text-base"></i>
+                </button>
+                <button type="button" id="endActiveCallBtn" class="w-14 h-14 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center cursor-pointer shadow-xl" title="End Call">
                     <i class="fa-solid fa-phone-slash text-lg"></i>
                 </button>
-                <button type="button" id="toggleCallCamBtn" class="w-12 h-12 rounded-full bg-dark-800 hover:bg-dark-700 text-white flex items-center justify-center cursor-pointer border border-white/15">
+                <button type="button" id="toggleCallCamBtn" class="w-12 h-12 rounded-full bg-dark-800 hover:bg-dark-700 text-white flex items-center justify-center cursor-pointer border border-white/15" title="Camera On/Off">
                     <i class="fa-solid fa-video text-base"></i>
                 </button>
             </div>
@@ -1743,9 +2018,39 @@ function ensureCallModalsExist() {
     }
 }
 
+async function switchWebRTCCamera() {
+    if (!localStream || !peerConnection) return;
+    _proCallFacingMode = _proCallFacingMode === 'user' ? 'environment' : 'user';
+    try {
+        const newStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: _proCallFacingMode },
+            audio: false
+        });
+        const newVideoTrack = newStream.getVideoTracks()[0];
+        if (!newVideoTrack) return;
+
+        const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (sender) await sender.replaceTrack(newVideoTrack);
+
+        const oldVideoTrack = localStream.getVideoTracks()[0];
+        if (oldVideoTrack) {
+            localStream.removeTrack(oldVideoTrack);
+            oldVideoTrack.stop();
+        }
+        localStream.addTrack(newVideoTrack);
+
+        const localVid = document.getElementById('localCallVideo');
+        if (localVid) localVid.srcObject = localStream;
+        showToast(_proCallFacingMode === 'user' ? 'Front camera active' : 'Back camera active');
+    } catch (err) {
+        showToast('Could not switch camera.', 'error');
+    }
+}
+
 function setupWebRTCUIHandlers() {
     ensureCallModalsExist();
     document.getElementById('endActiveCallBtn').onclick = () => endCurrentWebRTCCall();
+    document.getElementById('switchCallCameraBtn').onclick = () => switchWebRTCCamera();
 
     document.getElementById('toggleCallMicBtn').onclick = (e) => {
         if (!localStream) return;
@@ -1770,12 +2075,17 @@ async function startWebRTCCall(peerObj, callType = 'video') {
     const activeAuth = firebase.auth().currentUser || currentUser;
     if (!activeAuth || !peerObj?.email) { if (typeof openEasyAuthModal === 'function') openEasyAuthModal('login'); return; }
     ensureCallModalsExist();
+    setupWebRTCUIHandlers();
 
     const myEmail = _proNormEmail(activeAuth.email);
     const peerEmail = _proNormEmail(peerObj.email);
+    _proCallFacingMode = 'user';
 
     try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: callType === 'video' });
+        localStream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: callType === 'video' ? { facingMode: _proCallFacingMode } : false
+        });
     } catch (err) {
         showToast('Microphone/Camera permission denied: ' + _proEscapeHtml(err.message), 'error');
         return;
@@ -1887,11 +2197,16 @@ function listenForIncomingCalls() {
 
 async function answerIncomingWebRTCCall(callId, callData) {
     ensureCallModalsExist();
+    setupWebRTCUIHandlers();
     currentCallId = callId;
     const callType = callData.callType || 'video';
+    _proCallFacingMode = 'user';
 
     try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: callType === 'video' });
+        localStream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: callType === 'video' ? { facingMode: _proCallFacingMode } : false
+        });
     } catch (err) {
         showToast('Microphone/Camera permission denied.', 'error');
         return;
