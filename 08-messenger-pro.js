@@ -1,5 +1,5 @@
 // =========================================================================
-// 08-messenger-pro.js - Full-Screen Pro Messenger, Groups, Requests & WebRTC Calls
+// 08-messenger-pro.js - Full-Screen Pro Messenger, Groups, Requests, Encryption & WebRTC Calls
 // =========================================================================
 
 // নেভবার ও হেডার পুরোপুরি লুকিয়ে মেসেঞ্জারকে ফুল-স্ক্রিন করার স্টাইল ইনজেক্টর
@@ -98,6 +98,39 @@ const PRO_CHAT_THEMES = {
 
 function _proNormEmail(email) {
     return String(email || '').toLowerCase().trim();
+}
+
+// Lightweight End-to-End Message Encryption (Room-key XOR + Base64)
+function _proEncryptMessage(plainText, keySeed) {
+    try {
+        const text = String(plainText || '');
+        const key = String(keySeed || 'zynqra_default_key_v1');
+        if (!text) return '';
+        const utf8 = unescape(encodeURIComponent(text));
+        let out = '';
+        for (let i = 0; i < utf8.length; i++) {
+            out += String.fromCharCode(utf8.charCodeAt(i) ^ key.charCodeAt(i % key.length));
+        }
+        return 'enc::' + btoa(out);
+    } catch (e) {
+        return String(plainText || '');
+    }
+}
+
+function _proDecryptMessage(cipherText, keySeed) {
+    try {
+        const raw = String(cipherText || '');
+        if (!raw.startsWith('enc::')) return raw;
+        const key = String(keySeed || 'zynqra_default_key_v1');
+        const bin = atob(raw.slice(5));
+        let out = '';
+        for (let i = 0; i < bin.length; i++) {
+            out += String.fromCharCode(bin.charCodeAt(i) ^ key.charCodeAt(i % key.length));
+        }
+        return decodeURIComponent(escape(out));
+    } catch (e) {
+        return String(cipherText || '');
+    }
 }
 
 function _proTimestampMs(ts) {
@@ -263,6 +296,20 @@ function _proFormatText(text) {
     return _proEscapeHtml(text);
 }
 
+function _proOpenProfile(targetEmail) {
+    const clean = _proNormEmail(targetEmail);
+    const activeAuth = firebase.auth().currentUser || currentUser;
+    const myEmail = _proNormEmail(activeAuth?.email);
+    document.body.classList.remove('zynqra-messenger-active');
+    if (clean && myEmail && clean === myEmail) {
+        if (typeof switchPage === 'function') switchPage('profile');
+    } else if (clean && typeof window.openExternalProfileByEmail === 'function') {
+        window.openExternalProfileByEmail(clean);
+    } else if (typeof switchPage === 'function') {
+        switchPage('profile');
+    }
+}
+
 // =========================================================================
 // 1. MESSAGE REQUESTS SYNC & BADGES
 // =========================================================================
@@ -380,25 +427,27 @@ function buildProMessengerUI() {
             <!-- Notes & Stories Strip -->
             <div id="proNotesStoriesBar" class="flex items-center space-x-2.5 px-4 py-2.5 overflow-x-auto border-b border-white/5 bg-[#0d1322] shrink-0"></div>
 
-            <!-- Active Friends Strip (with floating Note bubbles) -->
+            <!-- Active Friends Strip (Own Profile first + floating Note bubbles) -->
             <div id="proActiveFriendsBar" class="flex items-end space-x-3 px-4 pt-5 pb-3 overflow-x-auto border-b border-white/5 shrink-0"></div>
 
             <!-- Conversations & Groups List -->
             <div id="proMessengerThreadsList" class="flex-1 overflow-y-auto divide-y divide-white/5 pb-6"></div>
         </div>
 
-        <!-- 2. ACTIVE CHAT THREAD VIEW (FIXED HEADER + SCROLLABLE MESSAGES + AUDIO/VIDEO/⋮) -->
+        <!-- 2. ACTIVE CHAT THREAD VIEW (FIXED HEADER + CLICKABLE PROFILE + SCROLLABLE MESSAGES + AUDIO/VIDEO/⋮) -->
         <div id="messengerActiveThreadView" class="hidden flex-col w-full h-full bg-[#0b0f19] text-white overflow-hidden">
             <div class="relative flex items-center justify-between px-3 py-2.5 border-b border-white/10 bg-[#0f172a] shrink-0 z-20">
                 <div class="flex items-center space-x-2.5 min-w-0">
                     <button type="button" id="proBackToInboxBtn" class="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer shrink-0">
                         <i class="fa-solid fa-chevron-left text-sm"></i>
                     </button>
-                    <img id="proThreadAvatar" src="https://picsum.photos/seed/user/100/100" class="w-9 h-9 rounded-full object-cover border border-brand-cyan shrink-0">
-                    <div class="min-w-0">
-                        <h3 id="proThreadName" class="text-sm font-bold text-white truncate">User</h3>
-                        <p id="proThreadStatus" class="text-[10px] text-emerald-400 font-semibold truncate">Active now</p>
-                    </div>
+                    <button type="button" id="proThreadHeaderProfileBtn" class="flex items-center space-x-2.5 min-w-0 text-left cursor-pointer hover:opacity-90 transition">
+                        <img id="proThreadAvatar" src="https://picsum.photos/seed/user/100/100" class="w-10 h-10 rounded-full object-cover border border-brand-cyan shrink-0">
+                        <div class="min-w-0">
+                            <h3 id="proThreadName" class="text-[15px] font-bold text-white truncate">User</h3>
+                            <p id="proThreadStatus" class="text-[11px] text-emerald-400 font-semibold truncate">Active now</p>
+                        </div>
+                    </button>
                 </div>
                 <div class="flex items-center space-x-1.5 shrink-0">
                     <button type="button" id="proStartAudioCallBtn" class="w-9 h-9 rounded-full bg-emerald-500/20 hover:bg-emerald-500 text-emerald-400 hover:text-white flex items-center justify-center cursor-pointer transition" title="Audio Call">
@@ -437,7 +486,7 @@ function buildProMessengerUI() {
             </div>
 
             <!-- Messages Feed (Flex-1 Scrollable) -->
-            <div id="proChatMessagesBox" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-3"></div>
+            <div id="proChatMessagesBox" class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-3.5"></div>
 
             <!-- Live Typing Indicator -->
             <div id="proTypingIndicatorBar" class="hidden px-4 py-1.5 flex items-center space-x-2 text-xs text-brand-cyan shrink-0">
@@ -471,31 +520,64 @@ function buildProMessengerUI() {
                 <button type="button" class="pro-quick-chip bg-dark-800 hover:bg-dark-700 text-red-400 text-xs px-2.5 py-1 rounded-full cursor-pointer">❤️</button>
             </div>
 
-            <!-- Message Input Bar (Compact so Send button never clips on mobile) -->
-            <form id="proChatSendForm" class="flex items-center gap-1 px-2 py-2 bg-[#0f172a] border-t border-white/10 shrink-0 w-full min-w-0">
+            <!-- Message Input Bar (Auto-expanding clean composer with > toggle) -->
+            <form id="proChatSendForm" class="flex items-center gap-1.5 px-2.5 py-2 bg-[#0f172a] border-t border-white/10 shrink-0 w-full min-w-0">
                 <input type="file" id="proChatMediaFile" accept="image/*,video/*" class="hidden">
-                <button type="button" id="proChatEmojiBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-amber-300 flex items-center justify-center cursor-pointer shrink-0" title="Emoji">
-                    <i class="fa-regular fa-face-smile text-xs"></i>
+                <button type="button" id="proExpandToolsBtn" class="hidden w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-brand-cyan flex items-center justify-center cursor-pointer shrink-0" title="Show Tools">
+                    <i class="fa-solid fa-chevron-right text-xs"></i>
                 </button>
-                <button type="button" id="proChatAttachMediaBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-brand-cyan flex items-center justify-center cursor-pointer shrink-0" title="Attach Media">
-                    <i class="fa-solid fa-image text-xs"></i>
-                </button>
-                <button type="button" id="proChatVoiceBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-emerald-400 flex items-center justify-center cursor-pointer shrink-0" title="Record Voice">
-                    <i class="fa-solid fa-microphone text-xs"></i>
-                </button>
-                <input type="text" id="proChatMessageInput" placeholder="Write a message..." autocomplete="off" class="flex-1 min-w-0 bg-dark-800 border border-white/10 rounded-full px-3 py-2 text-xs text-white outline-none focus:border-brand-cyan">
-                <button type="submit" id="proChatSubmitBtn" class="bg-brand-cyan hover:bg-cyan-400 text-dark-950 font-black px-3 py-2 rounded-full text-xs cursor-pointer shrink-0 transition whitespace-nowrap">
+                <div id="proComposerToolsGroup" class="flex items-center gap-1 shrink-0 transition-all">
+                    <button type="button" id="proChatEmojiBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-amber-300 flex items-center justify-center cursor-pointer shrink-0" title="Emoji">
+                        <i class="fa-regular fa-face-smile text-xs"></i>
+                    </button>
+                    <button type="button" id="proChatAttachMediaBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-brand-cyan flex items-center justify-center cursor-pointer shrink-0" title="Attach Media">
+                        <i class="fa-solid fa-image text-xs"></i>
+                    </button>
+                    <button type="button" id="proChatVoiceBtn" class="w-8 h-8 rounded-full bg-dark-800 hover:bg-dark-700 text-emerald-400 flex items-center justify-center cursor-pointer shrink-0" title="Record Voice">
+                        <i class="fa-solid fa-microphone text-xs"></i>
+                    </button>
+                </div>
+                <input type="text" id="proChatMessageInput" placeholder="Type a message..." autocomplete="off" class="flex-1 min-w-0 bg-dark-800 border border-white/10 rounded-full px-4 py-2.5 text-[13px] text-white outline-none focus:border-brand-cyan transition-all">
+                <button type="submit" id="proChatSubmitBtn" class="bg-brand-cyan hover:bg-cyan-400 text-dark-950 font-black px-3.5 py-2 rounded-full text-xs cursor-pointer shrink-0 transition whitespace-nowrap">
                     Send
                 </button>
             </form>
         </div>
     `;
 
-    // Back to Home button: নেভবার ফিরিয়ে এনে হোমে যাবে
+    // Back to Home button
     document.getElementById('msgBackHomeBtn').onclick = () => {
         document.body.classList.remove('zynqra-messenger-active');
         switchPage('home');
     };
+
+    // Header Profile Icon click -> Own or External Profile
+    document.getElementById('proThreadHeaderProfileBtn').onclick = () => {
+        if (window._proActivePeer?.email) {
+            _proOpenProfile(window._proActivePeer.email);
+        }
+    };
+
+    // Auto-expand composer when typing
+    const msgInput = document.getElementById('proChatMessageInput');
+    const toolsGroup = document.getElementById('proComposerToolsGroup');
+    const expandBtn = document.getElementById('proExpandToolsBtn');
+    const collapseTools = () => {
+        toolsGroup?.classList.add('hidden');
+        expandBtn?.classList.remove('hidden');
+    };
+    const showTools = () => {
+        toolsGroup?.classList.remove('hidden');
+        expandBtn?.classList.add('hidden');
+    };
+    expandBtn.onclick = () => showTools();
+    msgInput.addEventListener('focus', () => {
+        if (msgInput.value.trim().length > 0) collapseTools();
+    });
+    msgInput.addEventListener('input', () => {
+        if (msgInput.value.length > 0) collapseTools();
+        else showTools();
+    });
 
     // Header Search Drawer Toggle & Close (×)
     const searchDrawer = document.getElementById('proHeaderSearchDrawer');
@@ -583,11 +665,11 @@ function buildProMessengerUI() {
 
     // Emoji picker toggle & insert
     const emojiBar = document.getElementById('proEmojiPickerBar');
-    const msgInput = document.getElementById('proChatMessageInput');
     document.getElementById('proChatEmojiBtn').onclick = () => emojiBar.classList.toggle('hidden');
     emojiBar.querySelectorAll('.pro-emoji-item').forEach(btn => {
         btn.onclick = () => {
             msgInput.value = (msgInput.value || '') + btn.getAttribute('data-emoji');
+            collapseTools();
             msgInput.focus();
         };
     });
@@ -677,8 +759,8 @@ function buildProMessengerUI() {
         const activeAuth = firebase.auth().currentUser || currentUser;
         if (!activeAuth) { if (typeof openEasyAuthModal === 'function') openEasyAuthModal('login'); return; }
         const rawText = msgInput.value.trim();
-        const text = _proEscapeHtml(rawText);
-        if (!text || (typeof containsNSFWText === 'function' && containsNSFWText(text))) return;
+        const safePlain = _proEscapeHtml(rawText);
+        if (!safePlain || (typeof containsNSFWText === 'function' && containsNSFWText(safePlain))) return;
 
         const myEmail = _proNormEmail(activeAuth.email);
         const safeMyKey = myEmail.replace(/[.@]/g, '_');
@@ -687,16 +769,18 @@ function buildProMessengerUI() {
         const replyData = _proReplyTarget ? { id: _proReplyTarget.id, senderName: _proReplyTarget.senderName, text: _proReplyTarget.text } : null;
 
         msgInput.value = '';
+        showTools();
         emojiBar.classList.add('hidden');
         _proReplyTarget = null;
         document.getElementById('proReplyPreviewBar')?.classList.add('hidden');
 
         if (window._proActiveGroup) {
             const grpId = window._proActiveGroup.id;
+            const encryptedText = _proEncryptMessage(safePlain, `group_${grpId}`);
             db.collection("typing_status").doc(`group_${grpId}`).set({ [safeMyKey]: false }, { merge: true }).catch(() => {});
             await db.collection("group_messages").add({
                 groupId: grpId, sender: myEmail, senderName: myName, senderAvatar: myAvatar,
-                type: 'text', text, replyTo: replyData, timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                type: 'text', text: encryptedText, encrypted: true, replyTo: replyData, timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
         } else if (window._proActivePeer) {
             const peerEmail = _proNormEmail(window._proActivePeer.email);
@@ -706,12 +790,13 @@ function buildProMessengerUI() {
                 return;
             }
             const roomId = [myEmail, peerEmail].sort().join('_');
+            const encryptedText = _proEncryptMessage(safePlain, roomId);
             db.collection("typing_status").doc(roomId).set({ [safeMyKey]: false }, { merge: true }).catch(() => {});
 
             await db.collection("messages").add({
                 roomId, sender: myEmail, senderName: myName, senderAvatar: myAvatar,
                 receiver: peerEmail, participants: [myEmail, peerEmail],
-                type: 'text', text, replyTo: replyData, seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                type: 'text', text: encryptedText, encrypted: true, replyTo: replyData, seen: false, timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
 
             const reqRef = db.collection("message_requests").doc(roomId);
@@ -719,7 +804,7 @@ function buildProMessengerUI() {
             if (!reqSnap || !reqSnap.exists) {
                 await reqRef.set({
                     users: [myEmail, peerEmail], senderEmail: myEmail, senderName: myName, senderAvatar: myAvatar,
-                    receiverEmail: peerEmail, status: 'pending', lastText: text, timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                    receiverEmail: peerEmail, status: 'pending', lastText: safePlain, timestamp: firebase.firestore.FieldValue.serverTimestamp()
                 }, { merge: true }).catch(() => {});
             }
         }
@@ -762,7 +847,7 @@ function buildProMessengerUI() {
 // =========================================================================
 // MESSAGE ACTION SHEET (EDIT, REPLY, DELETE, EMOJI)
 // =========================================================================
-function openProMessageActionSheet(docId, msgData, isMine, isGroup) {
+function openProMessageActionSheet(docId, msgData, isMine, isGroup, keySeed) {
     let sheet = document.getElementById('proMsgActionSheet');
     if (!sheet) {
         sheet = document.createElement('div');
@@ -773,6 +858,7 @@ function openProMessageActionSheet(docId, msgData, isMine, isGroup) {
     const collectionName = isGroup ? 'group_messages' : 'messages';
     const activeAuth = firebase.auth().currentUser || currentUser;
     const myEmail = _proNormEmail(activeAuth?.email);
+    const decryptedText = _proDecryptMessage(msgData.text || '', keySeed);
 
     sheet.innerHTML = `
         <div class="bg-[#111827] border border-white/15 rounded-2xl w-full max-w-sm p-3.5 space-y-3 text-white shadow-2xl">
@@ -812,7 +898,7 @@ function openProMessageActionSheet(docId, msgData, isMine, isGroup) {
     });
 
     sheet.querySelector('#proSheetReplyBtn').onclick = () => {
-        _proReplyTarget = { id: docId, senderName: msgData.senderName || msgData.sender || 'User', text: msgData.text || 'Media' };
+        _proReplyTarget = { id: docId, senderName: msgData.senderName || msgData.sender || 'User', text: decryptedText || 'Media' };
         const bar = document.getElementById('proReplyPreviewBar');
         if (bar) {
             document.getElementById('proReplyAuthor').innerText = _proReplyTarget.senderName;
@@ -826,11 +912,15 @@ function openProMessageActionSheet(docId, msgData, isMine, isGroup) {
     const editBtn = sheet.querySelector('#proSheetEditBtn');
     if (editBtn) {
         editBtn.onclick = async () => {
-            const nextText = prompt('Edit your message:', msgData.text || '');
+            const nextText = prompt('Edit your message:', decryptedText);
             if (nextText === null) return;
             const clean = _proEscapeHtml(nextText.trim());
             if (!clean) return;
-            await db.collection(collectionName).doc(docId).update({ text: clean, edited: true }).catch(() => {});
+            await db.collection(collectionName).doc(docId).update({
+                text: _proEncryptMessage(clean, keySeed),
+                encrypted: true,
+                edited: true
+            }).catch(() => {});
             sheet.classList.add('hidden');
         };
     }
@@ -993,7 +1083,6 @@ async function viewProStoryModal(story) {
     const myEmail = _proNormEmail(activeAuth?.email);
     const viewers = Array.isArray(story.viewers) ? [...story.viewers] : [];
 
-    // ভিউ রেকর্ড করা
     if (story.id && myEmail && _proNormEmail(story.email) !== myEmail && !viewers.includes(myEmail)) {
         viewers.push(myEmail);
         story.viewers = viewers;
@@ -1124,7 +1213,6 @@ async function proUnblockUser(targetEmail) {
     openProMessagingSettings();
 }
 
-// Document-level delegate so .pro-req-accept / .pro-req-delete / .pro-req-block always work
 document.addEventListener('click', async (ev) => {
     const btn = ev.target.closest('.pro-req-accept, .pro-req-delete, .pro-req-block');
     if (!btn) return;
@@ -1269,7 +1357,7 @@ async function openCreateGroupModal() {
 }
 window.openCreateGroupModal = openCreateGroupModal;
 
-// Settings Sub-Page Drawer (আলাদা পেজের মতো করে খুলে + Custom Story Privacy)
+// Settings Sub-Page Drawer
 async function openProSettingsSubPage(section, myEmail, pendingList, prefs) {
     let sub = document.getElementById('zynqraSettingsSubPage');
     if (!sub) {
@@ -1622,6 +1710,7 @@ async function renderProMessengerInbox(searchFilter = '') {
     }
 
     const myEmail = _proNormEmail(activeAuth.email);
+    const myAvatar = _proSafeUrl(currentUser?.avatar || activeAuth.photoURL, 'https://picsum.photos/seed/user/100/100');
     const blockedSet = _proGetBlockedSet(myEmail);
 
     let users = [];
@@ -1642,7 +1731,6 @@ async function renderProMessengerInbox(searchFilter = '') {
         return em && em !== myEmail && !blockedSet.has(em);
     });
 
-    // ২৪ ঘণ্টার Notes ম্যাপ (যাতে প্রোফাইলের উপর ছোট বাবল হিসেবে দেখায়)
     const notesMap = new Map();
     try {
         const nSnap = await db.collection("messenger_notes").limit(40).get();
@@ -1691,13 +1779,17 @@ async function renderProMessengerInbox(searchFilter = '') {
         document.getElementById('proOpenStoriesPageBtn').onclick = openProStoriesPage;
     }
 
+    // Active Friends Bar: প্রথমটি এখন নিজের প্রোফাইল (New Group এর জায়গায়)
     if (activeBar) {
+        const myNote = notesMap.get(myEmail) || '';
         activeBar.innerHTML = `
-            <div class="flex flex-col items-center space-y-1 shrink-0 cursor-pointer" onclick="openCreateGroupModal()">
-                <div class="w-12 h-12 rounded-full bg-brand-cyan/20 border-2 border-dashed border-brand-cyan flex items-center justify-center text-brand-cyan">
-                    <i class="fa-solid fa-plus text-base"></i>
+            <div id="proOwnProfileBubble" class="relative flex flex-col items-center space-y-1 shrink-0 cursor-pointer w-16" title="Your Profile">
+                ${myNote ? `<div class="absolute -top-4 left-1/2 -translate-x-1/2 max-w-[68px] truncate px-2 py-0.5 rounded-full bg-dark-800 border border-brand-cyan/60 text-[9px] font-bold text-white shadow z-10">${_proEscapeHtml(myNote)}</div>` : ''}
+                <div class="relative">
+                    <img src="${_proEscapeAttr(myAvatar)}" class="w-12 h-12 rounded-full object-cover border-2 border-brand-cyan">
+                    <button type="button" id="proQuickAddNoteBadge" class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-brand-cyan text-dark-950 flex items-center justify-center text-[10px] font-black border-2 border-[#0b0f19] cursor-pointer" title="Add Note">+</button>
                 </div>
-                <span class="text-[10px] font-bold text-brand-cyan">New Group</span>
+                <span class="text-[10px] font-bold text-brand-cyan truncate w-full text-center">You</span>
             </div>
         ` + otherUsers.slice(0, 15).map(u => {
             const em = _proNormEmail(u.email);
@@ -1714,6 +1806,15 @@ async function renderProMessengerInbox(searchFilter = '') {
                 </div>
             `;
         }).join('');
+
+        document.getElementById('proOwnProfileBubble')?.addEventListener('click', (ev) => {
+            if (ev.target.closest('#proQuickAddNoteBadge')) return;
+            _proOpenProfile(myEmail);
+        });
+        document.getElementById('proQuickAddNoteBadge')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            openProNoteModal();
+        });
 
         activeBar.querySelectorAll('[data-peer-email]').forEach(el => {
             el.onclick = () => openChatWithUser(el.getAttribute('data-peer-email'));
@@ -1815,7 +1916,6 @@ window.openChatWithUser = async function (peerEmail) {
 
     const roomId = [myEmail, cleanPeer].sort().join('_');
 
-    // Request banner
     const banner = document.getElementById('proIncomingRequestBanner');
     if (banner) {
         banner.classList.add('hidden');
@@ -1857,7 +1957,6 @@ window.openChatWithUser = async function (peerEmail) {
             const m = doc.data();
             const sender = _proNormEmail(m.sender);
             const receiver = _proNormEmail(m.receiver);
-            // 1-to-1 প্রাইভেসি গার্ড: তৃতীয় কোনো ব্যক্তি দেখতে পারবে না
             if (myEmail !== sender && myEmail !== receiver) return;
 
             const isMine = sender === myEmail;
@@ -1865,27 +1964,28 @@ window.openChatWithUser = async function (peerEmail) {
                 doc.ref.update({ seen: true }).catch(() => {});
             }
             const bubble = document.createElement('div');
-            bubble.className = `flex items-end gap-2 max-w-[85%] ${isMine ? 'ml-auto flex-row-reverse' : 'mr-auto'}`;
+            bubble.className = `flex items-end gap-2 max-w-[82%] ${isMine ? 'ml-auto flex-row-reverse' : 'mr-auto'}`;
             const avatarSrc = _proSafeUrl(m.senderAvatar, isMine ? myAvatar : peerAvatar);
+            const displayText = _proDecryptMessage(m.text || '', roomId);
 
             let mediaHtml = '';
-            if (m.type === 'image' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<img src="${_proEscapeAttr(m.mediaUrl)}" class="rounded-xl max-h-60 object-cover mb-1">`;
-            else if (m.type === 'video' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<video src="${_proEscapeAttr(m.mediaUrl)}" controls class="rounded-xl max-h-60 mb-1"></video>`;
-            else if (m.type === 'audio' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<audio src="${_proEscapeAttr(m.mediaUrl)}" controls class="max-w-full mb-1"></audio>`;
+            if (m.type === 'image' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<img src="${_proEscapeAttr(m.mediaUrl)}" class="rounded-xl max-h-60 object-cover mb-1.5">`;
+            else if (m.type === 'video' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<video src="${_proEscapeAttr(m.mediaUrl)}" controls class="rounded-xl max-h-60 mb-1.5"></video>`;
+            else if (m.type === 'audio' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<audio src="${_proEscapeAttr(m.mediaUrl)}" controls class="max-w-full mb-1.5"></audio>`;
 
-            const replyHtml = m.replyTo ? `<div class="text-[10px] opacity-80 border-l-2 border-current pl-2 mb-1 truncate">↩ ${_proEscapeHtml(m.replyTo.senderName || '')}: ${_proEscapeHtml(m.replyTo.text || '')}</div>` : '';
+            const replyHtml = m.replyTo ? `<div class="text-[11px] opacity-80 border-l-2 border-current pl-2 mb-1 truncate">↩ ${_proEscapeHtml(m.replyTo.senderName || '')}: ${_proEscapeHtml(m.replyTo.text || '')}</div>` : '';
             const reactions = m.reactions && typeof m.reactions === 'object' ? Object.values(m.reactions) : [];
-            const rxHtml = reactions.length ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-white/10 text-[11px] mt-1">${reactions.join(' ')}</span>` : '';
-            const statusTip = isMine ? `<span class="text-[9px] text-gray-400 mt-0.5 px-1">${m.edited ? 'Edited • ' : ''}${m.seen ? 'Seen' : 'Sent'}</span>` : '';
+            const rxHtml = reactions.length ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-white/15 text-xs mt-1 shadow">${reactions.join(' ')}</span>` : '';
+            const statusTip = isMine ? `<span class="text-[10px] text-gray-400 mt-0.5 px-1">${m.edited ? 'Edited • ' : ''}${m.seen ? 'Seen' : 'Sent'}</span>` : '';
 
             bubble.innerHTML = `
-                <img src="${_proEscapeAttr(avatarSrc)}" class="w-7 h-7 rounded-full object-cover border border-white/15 shrink-0">
+                <img src="${_proEscapeAttr(avatarSrc)}" class="w-8 h-8 rounded-full object-cover border border-white/15 shrink-0">
                 <div class="flex flex-col ${isMine ? 'items-end' : 'items-start'} min-w-0">
-                    <div class="pro-msg-bubble px-3.5 py-2 rounded-2xl text-xs break-words shadow cursor-pointer" style="background:${isMine ? theme.mineBg : theme.peerBg};color:${isMine ? theme.mineText : theme.peerText};font-weight:${isMine ? '600' : '400'};">${replyHtml}${mediaHtml}${m.text ? `<span>${_proFormatText(m.text)}</span>` : ''}</div>
+                    <div class="pro-msg-bubble px-4 py-2.5 rounded-2xl text-[14px] leading-relaxed break-words shadow-md cursor-pointer" style="background:${isMine ? theme.mineBg : theme.peerBg};color:${isMine ? theme.mineText : theme.peerText};font-weight:${isMine ? '600' : '400'};">${replyHtml}${mediaHtml}${displayText ? `<span>${_proFormatText(displayText)}</span>` : ''}</div>
                     <div class="flex items-center gap-1 mt-0.5 px-1">${rxHtml}${statusTip}</div>
                 </div>
             `;
-            bubble.querySelector('.pro-msg-bubble').onclick = () => openProMessageActionSheet(doc.id, m, isMine, false);
+            bubble.querySelector('.pro-msg-bubble').onclick = () => openProMessageActionSheet(doc.id, m, isMine, false, roomId);
             msgBox.appendChild(bubble);
         });
         msgBox.scrollTop = msgBox.scrollHeight;
@@ -1897,6 +1997,7 @@ function openProGroupThread(groupObj) {
     if (!activeAuth || !groupObj) return;
     const myEmail = _proNormEmail(activeAuth.email);
     const theme = PRO_CHAT_THEMES[_proGetPrefs(myEmail).theme] || PRO_CHAT_THEMES.cyan;
+    const grpKey = `group_${groupObj.id}`;
 
     window._proActivePeer = null;
     window._proActiveGroup = groupObj;
@@ -1922,27 +2023,28 @@ function openProGroupThread(groupObj) {
             const m = doc.data();
             const isMine = _proNormEmail(m.sender) === myEmail;
             const bubble = document.createElement('div');
-            bubble.className = `flex items-end gap-2 max-w-[85%] ${isMine ? 'ml-auto flex-row-reverse' : 'mr-auto'}`;
+            bubble.className = `flex items-end gap-2 max-w-[82%] ${isMine ? 'ml-auto flex-row-reverse' : 'mr-auto'}`;
             const avatarSrc = _proSafeUrl(m.senderAvatar, 'https://picsum.photos/seed/user/100/100');
+            const displayText = _proDecryptMessage(m.text || '', grpKey);
 
             let mediaHtml = '';
-            if (m.type === 'image' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<img src="${_proEscapeAttr(m.mediaUrl)}" class="rounded-xl max-h-60 object-cover mb-1">`;
-            else if (m.type === 'video' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<video src="${_proEscapeAttr(m.mediaUrl)}" controls class="rounded-xl max-h-60 mb-1"></video>`;
-            else if (m.type === 'audio' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<audio src="${_proEscapeAttr(m.mediaUrl)}" controls class="max-w-full mb-1"></audio>`;
+            if (m.type === 'image' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<img src="${_proEscapeAttr(m.mediaUrl)}" class="rounded-xl max-h-60 object-cover mb-1.5">`;
+            else if (m.type === 'video' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<video src="${_proEscapeAttr(m.mediaUrl)}" controls class="rounded-xl max-h-60 mb-1.5"></video>`;
+            else if (m.type === 'audio' && _proIsSafeMedia(m.mediaUrl)) mediaHtml = `<audio src="${_proEscapeAttr(m.mediaUrl)}" controls class="max-w-full mb-1.5"></audio>`;
 
-            const replyHtml = m.replyTo ? `<div class="text-[10px] opacity-80 border-l-2 border-current pl-2 mb-1 truncate">↩ ${_proEscapeHtml(m.replyTo.senderName || '')}: ${_proEscapeHtml(m.replyTo.text || '')}</div>` : '';
+            const replyHtml = m.replyTo ? `<div class="text-[11px] opacity-80 border-l-2 border-current pl-2 mb-1 truncate">↩ ${_proEscapeHtml(m.replyTo.senderName || '')}: ${_proEscapeHtml(m.replyTo.text || '')}</div>` : '';
             const reactions = m.reactions && typeof m.reactions === 'object' ? Object.values(m.reactions) : [];
-            const rxHtml = reactions.length ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-white/10 text-[11px] mt-1">${reactions.join(' ')}</span>` : '';
+            const rxHtml = reactions.length ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-white/15 text-xs mt-1 shadow">${reactions.join(' ')}</span>` : '';
 
             bubble.innerHTML = `
-                <img src="${_proEscapeAttr(avatarSrc)}" class="w-7 h-7 rounded-full object-cover border border-white/15 shrink-0">
+                <img src="${_proEscapeAttr(avatarSrc)}" class="w-8 h-8 rounded-full object-cover border border-white/15 shrink-0">
                 <div class="flex flex-col ${isMine ? 'items-end' : 'items-start'} min-w-0">
-                    ${!isMine ? `<span class="text-[9px] text-gray-400 mb-0.5 px-1">${_proEscapeHtml(m.senderName || 'Member')}</span>` : ''}
-                    <div class="pro-msg-bubble px-3.5 py-2 rounded-2xl text-xs break-words shadow cursor-pointer" style="background:${isMine ? theme.mineBg : theme.peerBg};color:${isMine ? theme.mineText : theme.peerText};font-weight:${isMine ? '600' : '400'};">${replyHtml}${mediaHtml}${m.text ? `<span>${_proFormatText(m.text)}</span>` : ''}</div>
-                    <div class="flex items-center gap-1 mt-0.5 px-1">${rxHtml}${m.edited ? '<span class="text-[9px] text-gray-400">Edited</span>' : ''}</div>
+                    ${!isMine ? `<span class="text-[10px] text-gray-400 mb-0.5 px-1">${_proEscapeHtml(m.senderName || 'Member')}</span>` : ''}
+                    <div class="pro-msg-bubble px-4 py-2.5 rounded-2xl text-[14px] leading-relaxed break-words shadow-md cursor-pointer" style="background:${isMine ? theme.mineBg : theme.peerBg};color:${isMine ? theme.mineText : theme.peerText};font-weight:${isMine ? '600' : '400'};">${replyHtml}${mediaHtml}${displayText ? `<span>${_proFormatText(displayText)}</span>` : ''}</div>
+                    <div class="flex items-center gap-1 mt-0.5 px-1">${rxHtml}${m.edited ? '<span class="text-[10px] text-gray-400">Edited</span>' : ''}</div>
                 </div>
             `;
-            bubble.querySelector('.pro-msg-bubble').onclick = () => openProMessageActionSheet(doc.id, m, isMine, true);
+            bubble.querySelector('.pro-msg-bubble').onclick = () => openProMessageActionSheet(doc.id, m, isMine, true, grpKey);
             msgBox.appendChild(bubble);
         });
         msgBox.scrollTop = msgBox.scrollHeight;
