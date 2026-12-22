@@ -31,11 +31,6 @@ function _zynqraIsElementVisible(el) {
 function _zynqraNavigateSection(sectionName) {
     const key = String(sectionName || '').toLowerCase().trim();
 
-    if (key === 'messenger') {
-        _zynqraOpenMessengerRequestsModal();
-        return;
-    }
-
     if (typeof switchPage === 'function') {
         try {
             switchPage(key);
@@ -43,6 +38,7 @@ function _zynqraNavigateSection(sectionName) {
     }
 
     const pageIdMap = {
+        messenger: ['page-messenger', 'messengerPage', 'section-messenger', 'page-messages'],
         analytics: ['page-analytics', 'analyticsPage', 'section-analytics', 'page-creator-analytics'],
         monetization: ['page-monetization', 'monetizationPage', 'section-monetization', 'page-creator-monetization'],
         profile: ['page-profile', 'profilePage', 'section-profile'],
@@ -68,6 +64,7 @@ function _zynqraNavigateSection(sectionName) {
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         if (key === 'analytics' && typeof window.loadAnalyticsPage === 'function') window.loadAnalyticsPage();
         if (key === 'monetization' && typeof window.loadMonetizationPage === 'function') window.loadMonetizationPage();
+        if (key === 'messenger' && typeof window.loadMessengerPage === 'function') window.loadMessengerPage();
         if (_zynqraIsElementVisible(targetEl)) return;
     }
 
@@ -121,7 +118,7 @@ function _zynqraOpenCreatorToolModal(mode) {
                 <p class="font-bold text-white">Creator Earnings & Private Courses</p>
                 <p>Account: <span class="text-cyan-300">${sanitizeHTML(cleanEmail || 'Signed in')}</span></p>
                 <p>Eligible Views: <span class="text-emerald-300 font-bold">${formatNumber(totalViews)}</span></p>
-                <p class="text-[11px] text-gray-400">Tip: Create multiple private courses from the Course button and share invite links in Messenger.</p>
+                <p class="text-[11px] text-gray-400">Tip: Create multiple private courses from the Course button and share unique invite links in Messenger.</p>
             </div>
         `;
     }
@@ -213,15 +210,7 @@ function _zynqraOpenApprovedMessenger(targetEmail, name, avatar) {
         window.__zynqraRawOpenDirectChat(cleanTarget, name || cleanTarget.split('@')[0], avatar || '');
         return;
     }
-    if (typeof switchPage === 'function') {
-        try { switchPage('messenger'); } catch (e) {}
-    }
-    const msgPage = document.getElementById('page-messenger');
-    if (msgPage) {
-        document.querySelectorAll('[id^="page-"]').forEach(p => { if (p !== msgPage) p.classList.add('hidden'); });
-        msgPage.classList.remove('hidden');
-        msgPage.style.display = '';
-    }
+    _zynqraNavigateSection('messenger');
 }
 
 // Guard direct chat opener so unconfirmed requests never bypass into Messenger
@@ -412,7 +401,7 @@ function renderAdminRestrictionBanner(container, userData) {
 }
 
 // =========================================================================
-// EDIT CHANNEL PROFILE (AVATAR, BANNER, NAME, BIO)
+// EDIT CHANNEL PROFILE (DIRECT AVATAR & FACEBOOK-STYLE BANNER UPLOAD, NO URL)
 // =========================================================================
 let _pendingAvatarUploadData = '';
 let _pendingBannerUploadData = '';
@@ -423,7 +412,7 @@ function _zynqraEnsureEditProfileModal() {
     modal.id = 'zynqraEditChannelModal';
     modal.className = 'hidden fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
     modal.innerHTML = `
-        <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-3.5 text-white my-auto">
+        <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-4 text-white my-auto shadow-2xl">
             <div class="flex items-center justify-between">
                 <h3 class="font-extrabold text-base text-cyan-300">Edit Channel Profile</h3>
                 <button type="button" data-close-modal="zynqraEditChannelModal" class="text-gray-400 hover:text-white text-xl cursor-pointer">&times;</button>
@@ -432,12 +421,31 @@ function _zynqraEnsureEditProfileModal() {
             <div class="flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/10">
                 <img id="editChannelAvatarPreview" src="" class="w-14 h-14 rounded-full object-cover border border-cyan-400/50 bg-black shrink-0">
                 <div class="flex-1 min-w-0">
-                    <p class="text-xs font-bold text-white">Profile Avatar</p>
-                    <label class="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-400 text-black text-[11px] font-extrabold cursor-pointer">
-                        <i class="fa-solid fa-user-pen"></i> Choose Avatar
+                    <p class="text-xs font-bold text-white">Profile Picture</p>
+                    <label class="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-400 text-black text-[11px] font-extrabold cursor-pointer hover:bg-cyan-300 transition">
+                        <i class="fa-solid fa-camera"></i> Change Avatar
                         <input id="editChannelAvatarFile" type="file" accept="image/*" class="hidden">
                     </label>
                 </div>
+            </div>
+
+            <div>
+                <div class="flex items-center justify-between mb-1.5">
+                    <label class="text-xs font-bold text-white">Cover Banner (Facebook Size)</label>
+                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-cyan-300 cursor-pointer transition">
+                        <i class="fa-solid fa-upload"></i> Upload Banner
+                        <input id="editChannelBannerFile" type="file" accept="image/*" class="hidden">
+                    </label>
+                </div>
+                <label class="block relative w-full h-32 rounded-xl overflow-hidden border border-white/15 bg-black/60 cursor-pointer group">
+                    <img id="editChannelBannerPreview" src="" class="w-full h-full object-cover">
+                    <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                        <span class="px-3 py-1.5 rounded-full bg-black/80 text-white text-[11px] font-bold border border-white/20">
+                            <i class="fa-solid fa-image mr-1 text-cyan-300"></i> Tap to Change Cover
+                        </span>
+                    </div>
+                    <input type="file" accept="image/*" class="hidden" onchange="document.getElementById('editChannelBannerFile').files = this.files; document.getElementById('editChannelBannerFile').dispatchEvent(new Event('change'));">
+                </label>
             </div>
 
             <div>
@@ -448,15 +456,7 @@ function _zynqraEnsureEditProfileModal() {
                 <label class="text-[11px] text-gray-400">Bio</label>
                 <textarea id="editChannelBioInput" rows="3" maxlength="240" class="w-full mt-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400"></textarea>
             </div>
-            <div>
-                <label class="text-[11px] text-gray-400">Banner Image URL (16:9)</label>
-                <input id="editChannelBannerInput" type="url" placeholder="https://..." class="w-full mt-1 px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white focus:outline-none focus:border-cyan-400">
-                <label class="mt-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold cursor-pointer">
-                    <i class="fa-solid fa-image text-cyan-300"></i> Upload Banner Image
-                    <input id="editChannelBannerFile" type="file" accept="image/*" class="hidden">
-                </label>
-                <img id="editChannelBannerPreview" src="" class="w-full aspect-video object-cover rounded-xl mt-2 border border-white/10 hidden">
-            </div>
+
             <div class="flex items-center justify-end gap-2 pt-2">
                 <button type="button" data-close-modal="zynqraEditChannelModal" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold cursor-pointer">Cancel</button>
                 <button type="button" id="saveChannelProfileBtn" data-profile-action="save-edit" class="px-5 py-2 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">Save Changes</button>
@@ -470,6 +470,7 @@ function _zynqraEnsureEditProfileModal() {
         avatarFileInp.addEventListener('change', async (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
+            if (typeof showToast === 'function') showToast('Uploading avatar...', 'success');
             const uploadedUrl = await _zynqraUploadMediaIfPossible(file, 'avatars');
             if (!uploadedUrl) return;
             _pendingAvatarUploadData = uploadedUrl;
@@ -483,16 +484,12 @@ function _zynqraEnsureEditProfileModal() {
         bannerFileInp.addEventListener('change', async (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
+            if (typeof showToast === 'function') showToast('Uploading banner...', 'success');
             const uploadedUrl = await _zynqraUploadMediaIfPossible(file, 'banners');
             if (!uploadedUrl) return;
             _pendingBannerUploadData = uploadedUrl;
-            const urlInp = document.getElementById('editChannelBannerInput');
             const prev = document.getElementById('editChannelBannerPreview');
-            if (urlInp) urlInp.value = uploadedUrl;
-            if (prev) {
-                prev.src = uploadedUrl;
-                prev.classList.remove('hidden');
-            }
+            if (prev) prev.src = uploadedUrl;
         });
     }
 }
@@ -508,13 +505,11 @@ window.openEditChannelModal = function () {
     _pendingBannerUploadData = '';
     document.getElementById('editChannelNameInput').value = activeUser.name || '';
     document.getElementById('editChannelBioInput').value = activeUser.bio || '';
-    document.getElementById('editChannelBannerInput').value = activeUser.banner || '';
     const avPrev = document.getElementById('editChannelAvatarPreview');
     if (avPrev) avPrev.src = activeUser.avatar || '';
     const banPrev = document.getElementById('editChannelBannerPreview');
-    if (banPrev && activeUser.banner) {
-        banPrev.src = activeUser.banner;
-        banPrev.classList.remove('hidden');
+    if (banPrev) {
+        banPrev.src = activeUser.banner || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop';
     }
     document.getElementById('zynqraEditChannelModal').classList.remove('hidden');
 };
@@ -529,7 +524,7 @@ window.saveEditedChannelProfile = async function () {
     const cleanEmail = _zynqraNormEmail(activeUser.email);
     const name = sanitizeHTML((document.getElementById('editChannelNameInput')?.value || '').trim()) || cleanEmail.split('@')[0];
     const bio = sanitizeHTML((document.getElementById('editChannelBioInput')?.value || '').trim());
-    const rawBanner = (_pendingBannerUploadData || document.getElementById('editChannelBannerInput')?.value || '').trim();
+    const rawBanner = (_pendingBannerUploadData || activeUser.banner || '').trim();
     const banner = rawBanner.startsWith('data:image/')
         ? rawBanner
         : safeUrl(rawBanner, 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=1000&auto=format&fit=crop');
@@ -634,53 +629,82 @@ window.openCourseRequestsNotificationsModal = async function () {
 };
 
 // =========================================================================
-// PRIVATE COURSES (16:9 BANNER, CREATE/CUSTOMIZE, UPLOAD VIDEO, INVITE LINK & APPROVAL)
+// PRIVATE COURSES (DIRECT 16:9 BANNER UPLOAD, LIVE SYSTEM, DAILY SERIAL VIDEOS, MULTIPLE COURSES)
 // =========================================================================
+let _draftCourseLessons = [];
+let _activeCourseInviteLink = '';
+let _pendingCourseBannerData = '';
+let _pendingLessonBannerData = '';
+
 function _zynqraEnsureCourseModals() {
     if (!document.getElementById('zynqraCourseCustomizeModal')) {
         const el = document.createElement('div');
         el.id = 'zynqraCourseCustomizeModal';
         el.className = 'hidden fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
         el.innerHTML = `
-            <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-lg p-5 space-y-3 text-white my-auto">
+            <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-lg p-5 space-y-3 text-white my-auto shadow-2xl">
                 <div class="flex items-center justify-between">
-                    <h3 id="courseModalHeading" class="font-bold text-base text-cyan-300">Customize Course</h3>
+                    <h3 id="courseModalHeading" class="font-bold text-base text-cyan-300">Create Private Course</h3>
                     <button type="button" data-close-modal="zynqraCourseCustomizeModal" class="text-gray-400 hover:text-white text-lg cursor-pointer">&times;</button>
                 </div>
                 <input type="hidden" id="editCourseId">
                 <div>
                     <label class="text-[11px] text-gray-400">Course Title</label>
-                    <input id="editCourseTitle" type="text" class="w-full mt-1 px-3 py-2 rounded-lg bg-black/60 border border-white/15 text-xs text-white">
+                    <input id="editCourseTitle" type="text" placeholder="e.g. HSC Physics Crash Course" class="w-full mt-1 px-3 py-2 rounded-lg bg-black/60 border border-white/15 text-xs text-white focus:border-cyan-400 focus:outline-none">
                 </div>
-                <div class="grid grid-cols-2 gap-2">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                         <label class="text-[11px] text-gray-400">Price (BDT)</label>
                         <input id="editCoursePrice" type="number" min="0" class="w-full mt-1 px-3 py-2 rounded-lg bg-black/60 border border-white/15 text-xs text-white">
                     </div>
                     <div>
-                        <label class="text-[11px] text-gray-400">16:9 Banner Image URL</label>
-                        <input id="editCourseBanner" type="url" placeholder="https://..." class="w-full mt-1 px-3 py-2 rounded-lg bg-black/60 border border-white/15 text-xs text-white">
+                        <label class="text-[11px] text-gray-400 block">Course Banner (16:9 Upload)</label>
+                        <label class="mt-1 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-cyan-400/20 hover:bg-cyan-400/30 border border-cyan-400/40 text-cyan-300 text-xs font-bold cursor-pointer transition">
+                            <i class="fa-solid fa-image"></i> Upload Banner
+                            <input id="editCourseBannerFile" type="file" accept="image/*" class="hidden">
+                        </label>
                     </div>
                 </div>
+                <img id="editCourseBannerPreview" src="" class="w-full aspect-video object-cover rounded-xl border border-white/10 hidden bg-black">
                 <div>
                     <label class="text-[11px] text-gray-400">Description</label>
-                    <textarea id="editCourseDesc" rows="2" class="w-full mt-1 px-3 py-2 rounded-lg bg-black/60 border border-white/15 text-xs text-white"></textarea>
+                    <textarea id="editCourseDesc" rows="2" placeholder="Describe what students will learn..." class="w-full mt-1 px-3 py-2 rounded-lg bg-black/60 border border-white/15 text-xs text-white"></textarea>
                 </div>
-                <div class="border-t border-white/10 pt-2.5 space-y-2">
+
+                <!-- Live & Daily Serial Lessons Section -->
+                <div class="border-t border-white/10 pt-3 space-y-2.5">
                     <div class="flex items-center justify-between">
-                        <p class="text-xs font-bold text-white">Lessons & Course Videos</p>
-                        <label class="px-2.5 py-1 rounded-lg bg-cyan-400/20 text-cyan-300 text-[11px] font-bold cursor-pointer">
+                        <p class="text-xs font-bold text-white"><i class="fa-solid fa-list-ol text-cyan-300 mr-1"></i> Serial Lessons & Live Classes</p>
+                        <label class="px-2.5 py-1 rounded-lg bg-cyan-400/20 text-cyan-300 text-[11px] font-bold cursor-pointer hover:bg-cyan-400/30">
                             <i class="fa-solid fa-upload mr-1"></i> Upload Video
                             <input id="courseVideoFileInput" type="file" accept="video/*" class="hidden">
                         </label>
                     </div>
-                    <div id="editCourseLessonsList" class="space-y-1.5 max-h-40 overflow-y-auto"></div>
-                    <div class="flex gap-2">
-                        <input id="newLessonTitle" type="text" placeholder="Lesson title" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs">
-                        <input id="newLessonUrl" type="text" placeholder="Video/Resource URL or note" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs">
-                        <button type="button" data-profile-action="add-lesson" class="px-3 py-1.5 rounded-lg bg-white/15 text-xs font-bold cursor-pointer">+ Add</button>
+
+                    <div id="editCourseLessonsList" class="space-y-2 max-h-44 overflow-y-auto pr-1"></div>
+
+                    <div class="p-3 rounded-xl bg-black/40 border border-white/10 space-y-2">
+                        <p class="text-[11px] font-bold text-cyan-300">Add New Class / Live Stream</p>
+                        <div class="grid grid-cols-3 gap-2">
+                            <input id="newLessonSerial" type="number" min="1" placeholder="Serial (1)" class="px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white">
+                            <select id="newLessonType" class="px-2 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white">
+                                <option value="video">Video</option>
+                                <option value="live">🔴 Live Class</option>
+                            </select>
+                            <label class="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-gray-200 cursor-pointer truncate">
+                                <i class="fa-solid fa-image"></i> Cover
+                                <input id="newLessonBannerFile" type="file" accept="image/*" class="hidden">
+                            </label>
+                        </div>
+                        <input id="newLessonTitle" type="text" placeholder="Class title (e.g. Day 1: Chapter 1)" class="w-full px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white">
+                        <div class="flex gap-2">
+                            <input id="newLessonUrl" type="text" placeholder="Video/Live stream URL or class note" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white">
+                            <button type="button" data-profile-action="add-lesson" class="px-3.5 py-1.5 rounded-lg bg-cyan-400 text-black text-xs font-extrabold cursor-pointer shrink-0">+ Add</button>
+                        </div>
+                        <img id="newLessonBannerPreview" src="" class="h-16 aspect-video object-cover rounded-lg border border-white/10 hidden">
                     </div>
                 </div>
+
                 <div id="courseEnrollRequestsBox" class="border-t border-white/10 pt-2.5 space-y-1.5"></div>
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
                     <div class="flex gap-2">
@@ -699,21 +723,66 @@ function _zynqraEnsureCourseModals() {
         `;
         document.body.appendChild(el);
 
-        const vidInp = document.getElementById('courseVideoFileInput');
-        if (vidInp) {
-            vidInp.addEventListener('change', async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                if (typeof showToast === 'function') showToast('Uploading course video...', 'success');
-                const url = await _zynqraUploadMediaIfPossible(file, 'courses');
-                if (url) {
-                    const title = (document.getElementById('newLessonTitle')?.value || '').trim() || file.name.replace(/\.[^/.]+$/, '');
-                    _draftCourseLessons.push({ title, urlOrNote: url });
-                    renderDraftLessonsUI();
-                    if (typeof showToast === 'function') showToast('Video added to course!', 'success');
+        // Course Banner direct upload
+        document.getElementById('editCourseBannerFile')?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            if (typeof showToast === 'function') showToast('Uploading course banner...', 'success');
+            const url = await _zynqraUploadMediaIfPossible(file, 'courses/banners');
+            if (url) {
+                _pendingCourseBannerData = url;
+                const prev = document.getElementById('editCourseBannerPreview');
+                if (prev) {
+                    prev.src = url;
+                    prev.classList.remove('hidden');
                 }
-            });
-        }
+                if (typeof showToast === 'function') showToast('Banner uploaded!', 'success');
+            }
+        });
+
+        // Individual Lesson Banner direct upload
+        document.getElementById('newLessonBannerFile')?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const url = await _zynqraUploadMediaIfPossible(file, 'courses/lessons');
+            if (url) {
+                _pendingLessonBannerData = url;
+                const prev = document.getElementById('newLessonBannerPreview');
+                if (prev) {
+                    prev.src = url;
+                    prev.classList.remove('hidden');
+                }
+                if (typeof showToast === 'function') showToast('Lesson banner ready!', 'success');
+            }
+        });
+
+        // Direct Video File Upload into Lessons
+        document.getElementById('courseVideoFileInput')?.addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            if (typeof showToast === 'function') showToast('Uploading course video...', 'success');
+            const url = await _zynqraUploadMediaIfPossible(file, 'courses/videos');
+            if (url) {
+                const serialVal = Number(document.getElementById('newLessonSerial')?.value || (_draftCourseLessons.length + 1));
+                const title = (document.getElementById('newLessonTitle')?.value || '').trim() || file.name.replace(/\.[^/.]+$/, '');
+                const type = document.getElementById('newLessonType')?.value || 'video';
+                _draftCourseLessons.push({
+                    serial: serialVal,
+                    title,
+                    urlOrNote: url,
+                    bannerUrl: _pendingLessonBannerData || '',
+                    type,
+                    createdAt: Date.now()
+                });
+                _pendingLessonBannerData = '';
+                const prev = document.getElementById('newLessonBannerPreview');
+                if (prev) prev.classList.add('hidden');
+                document.getElementById('newLessonTitle').value = '';
+                document.getElementById('newLessonUrl').value = '';
+                renderDraftLessonsUI();
+                if (typeof showToast === 'function') showToast('Video added in serial!', 'success');
+            }
+        });
     }
 
     if (!document.getElementById('zynqraCourseViewerModal')) {
@@ -721,22 +790,22 @@ function _zynqraEnsureCourseModals() {
         vModal.id = 'zynqraCourseViewerModal';
         vModal.className = 'hidden fixed inset-0 z-[10020] bg-black/85 flex items-center justify-center p-4 overflow-y-auto';
         vModal.innerHTML = `
-            <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-lg p-5 space-y-3 text-white my-auto">
+            <div class="bg-[#121622] border border-white/15 rounded-2xl w-full max-w-lg p-5 space-y-3 text-white my-auto shadow-2xl">
                 <div class="flex items-center justify-between">
                     <h3 id="viewerCourseTitle" class="font-bold text-base text-cyan-300">Course</h3>
                     <button type="button" data-close-modal="zynqraCourseViewerModal" class="text-gray-400 hover:text-white text-lg cursor-pointer">&times;</button>
                 </div>
-                <img id="viewerCourseBanner" class="w-full aspect-video object-cover rounded-xl bg-black hidden">
+                <img id="viewerCourseBanner" class="w-full aspect-video object-cover rounded-xl bg-black hidden border border-white/10">
                 <p id="viewerCourseDesc" class="text-xs text-gray-300"></p>
-                <div id="viewerCourseLessons" class="space-y-2 max-h-72 overflow-y-auto"></div>
+                <div class="border-t border-white/10 pt-2">
+                    <p class="text-xs font-bold text-white mb-2"><i class="fa-solid fa-play-circle text-cyan-300 mr-1"></i> Course Classes (Serial Order)</p>
+                    <div id="viewerCourseLessons" class="space-y-2.5 max-h-80 overflow-y-auto pr-1"></div>
+                </div>
             </div>
         `;
         document.body.appendChild(vModal);
     }
 }
-
-let _draftCourseLessons = [];
-let _activeCourseInviteLink = '';
 
 window.closeCourseCustomizeModal = function () {
     document.getElementById('zynqraCourseCustomizeModal')?.classList.add('hidden');
@@ -745,10 +814,26 @@ window.closeCourseCustomizeModal = function () {
 window.addLessonToCourseDraft = function () {
     const title = (document.getElementById('newLessonTitle')?.value || '').trim();
     const urlOrNote = (document.getElementById('newLessonUrl')?.value || '').trim();
-    if (!title) return;
-    _draftCourseLessons.push({ title, urlOrNote });
+    const type = document.getElementById('newLessonType')?.value || 'video';
+    const serial = Number(document.getElementById('newLessonSerial')?.value || (_draftCourseLessons.length + 1));
+    if (!title) {
+        if (typeof showToast === 'function') showToast('Enter a class title.', 'error');
+        return;
+    }
+    _draftCourseLessons.push({
+        serial,
+        title,
+        urlOrNote,
+        bannerUrl: _pendingLessonBannerData || '',
+        type,
+        createdAt: Date.now()
+    });
+    _pendingLessonBannerData = '';
+    const prev = document.getElementById('newLessonBannerPreview');
+    if (prev) prev.classList.add('hidden');
     document.getElementById('newLessonTitle').value = '';
     document.getElementById('newLessonUrl').value = '';
+    document.getElementById('newLessonSerial').value = String(_draftCourseLessons.length + 1);
     renderDraftLessonsUI();
 };
 
@@ -756,13 +841,24 @@ function renderDraftLessonsUI() {
     const box = document.getElementById('editCourseLessonsList');
     if (!box) return;
     if (_draftCourseLessons.length === 0) {
-        box.innerHTML = '<p class="text-[11px] text-gray-500">No lessons added yet.</p>';
+        box.innerHTML = '<p class="text-[11px] text-gray-500">No classes or live sessions added yet.</p>';
         return;
     }
+    const sorted = [..._draftCourseLessons].sort((a, b) => Number(a.serial || 999) - Number(b.serial || 999));
+    _draftCourseLessons = sorted;
     box.innerHTML = _draftCourseLessons.map((l, idx) => `
-        <div class="flex items-center justify-between bg-white/5 px-2.5 py-1.5 rounded-lg text-xs">
-            <span class="truncate">${idx + 1}. ${sanitizeHTML(l.title)}</span>
-            <button type="button" data-remove-lesson="${idx}" class="text-red-400 text-[11px] ml-2 cursor-pointer">Remove</button>
+        <div class="flex items-center justify-between gap-2 bg-white/5 p-2 rounded-xl text-xs border border-white/10">
+            <div class="flex items-center gap-2 min-w-0">
+                ${l.bannerUrl ? `<img src="${escapeAttr(l.bannerUrl)}" class="w-12 h-8 object-cover rounded shrink-0 bg-black">` : ''}
+                <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                        <span class="px-1.5 py-0.5 rounded bg-cyan-400/20 text-cyan-300 text-[10px] font-bold">#${Number(l.serial || idx + 1)}</span>
+                        ${l.type === 'live' ? '<span class="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-extrabold animate-pulse">LIVE</span>' : ''}
+                        <span class="truncate font-bold text-white">${sanitizeHTML(l.title)}</span>
+                    </div>
+                </div>
+            </div>
+            <button type="button" data-remove-lesson="${idx}" class="text-red-400 hover:text-red-300 text-[11px] font-bold px-2 cursor-pointer shrink-0">Remove</button>
         </div>
     `).join('');
 }
@@ -773,7 +869,10 @@ window.removeLessonFromDraft = function (idx) {
 };
 
 window.copyCourseInviteLinkFromModal = async function () {
-    if (!_activeCourseInviteLink) return;
+    if (!_activeCourseInviteLink) {
+        if (typeof showToast === 'function') showToast('Save the course first to get its unique link.', 'error');
+        return;
+    }
     try {
         await navigator.clipboard.writeText(_activeCourseInviteLink);
         if (typeof showToast === 'function') showToast('Private course link copied! Send it in Messenger.', 'success');
@@ -783,13 +882,16 @@ window.copyCourseInviteLinkFromModal = async function () {
 };
 
 window.shareCourseLinkToMessenger = async function () {
-    if (!_activeCourseInviteLink) return;
+    if (!_activeCourseInviteLink) {
+        if (typeof showToast === 'function') showToast('Save the course first to get its unique link.', 'error');
+        return;
+    }
     try {
         await navigator.clipboard.writeText(_activeCourseInviteLink);
     } catch (e) {}
     closeCourseCustomizeModal();
-    _zynqraOpenMessengerRequestsModal();
-    if (typeof showToast === 'function') showToast('Course link copied! Confirm chat or paste in Messenger.', 'success');
+    _zynqraNavigateSection('messenger');
+    if (typeof showToast === 'function') showToast('Unique course link copied! Paste it in Messenger.', 'success');
 };
 
 window.openCreatePrivateCourseModal = function () {
@@ -799,12 +901,22 @@ window.openCreatePrivateCourseModal = function () {
         return;
     }
     _zynqraEnsureCourseModals();
+    _pendingCourseBannerData = '';
+    _pendingLessonBannerData = '';
     document.getElementById('courseModalHeading').textContent = 'Create Private Course';
     document.getElementById('editCourseId').value = '';
     document.getElementById('editCourseTitle').value = '';
     document.getElementById('editCoursePrice').value = '0';
-    document.getElementById('editCourseBanner').value = '';
     document.getElementById('editCourseDesc').value = '';
+    const banPrev = document.getElementById('editCourseBannerPreview');
+    if (banPrev) {
+        banPrev.src = '';
+        banPrev.classList.add('hidden');
+    }
+    const lesPrev = document.getElementById('newLessonBannerPreview');
+    if (lesPrev) lesPrev.classList.add('hidden');
+    const serInp = document.getElementById('newLessonSerial');
+    if (serInp) serInp.value = '1';
     _draftCourseLessons = [];
     _activeCourseInviteLink = '';
     renderDraftLessonsUI();
@@ -826,13 +938,26 @@ window.openCourseCustomizeModal = async function (courseId) {
     }
 
     _zynqraEnsureCourseModals();
-    document.getElementById('courseModalHeading').textContent = 'Customize Course';
+    _pendingCourseBannerData = c.bannerUrl || '';
+    _pendingLessonBannerData = '';
+    document.getElementById('courseModalHeading').textContent = 'Manage Course & Live Classes';
     document.getElementById('editCourseId').value = courseId;
     document.getElementById('editCourseTitle').value = c.title || '';
     document.getElementById('editCoursePrice').value = Number(c.price || 0);
-    document.getElementById('editCourseBanner').value = c.bannerUrl || '';
     document.getElementById('editCourseDesc').value = c.description || '';
+    const banPrev = document.getElementById('editCourseBannerPreview');
+    if (banPrev) {
+        if (c.bannerUrl) {
+            banPrev.src = c.bannerUrl;
+            banPrev.classList.remove('hidden');
+        } else {
+            banPrev.src = '';
+            banPrev.classList.add('hidden');
+        }
+    }
     _draftCourseLessons = Array.isArray(c.lessons) ? [...c.lessons] : [];
+    const serInp = document.getElementById('newLessonSerial');
+    if (serInp) serInp.value = String(_draftCourseLessons.length + 1);
     renderDraftLessonsUI();
 
     const token = c.inviteToken || '';
@@ -872,7 +997,8 @@ window.saveCourseCustomization = async function () {
     const courseId = (document.getElementById('editCourseId')?.value || '').trim();
     const title = (document.getElementById('editCourseTitle')?.value || '').trim();
     const price = Number(document.getElementById('editCoursePrice')?.value || 0);
-    const bannerUrl = safeUrl((document.getElementById('editCourseBanner')?.value || '').trim(), '');
+    const rawBanner = (_pendingCourseBannerData || '').trim();
+    const bannerUrl = rawBanner.startsWith('data:image/') ? rawBanner : safeUrl(rawBanner, '');
     const description = (document.getElementById('editCourseDesc')?.value || '').trim();
 
     if (!title) {
@@ -880,19 +1006,21 @@ window.saveCourseCustomization = async function () {
         return;
     }
 
+    const sortedLessons = [..._draftCourseLessons].sort((a, b) => Number(a.serial || 999) - Number(b.serial || 999));
     const ownerEmail = _zynqraNormEmail(activeUser.email);
+
     if (courseId) {
         await dbInst.collection('courses').doc(courseId).set({
             title,
             price,
             bannerUrl,
             description,
-            lessons: _draftCourseLessons,
+            lessons: sortedLessons,
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
         if (typeof showToast === 'function') showToast('Course updated!', 'success');
     } else {
-        const newId = 'course_' + Date.now();
+        const newId = 'course_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
         const inviteToken = _zynqraGenToken();
         await dbInst.collection('courses').doc(newId).set({
             ownerEmail,
@@ -901,12 +1029,12 @@ window.saveCourseCustomization = async function () {
             bannerUrl,
             description,
             inviteToken,
-            lessons: _draftCourseLessons,
+            lessons: sortedLessons,
             createdAt: firebase.firestore.FieldValue.serverTimestamp(),
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         _activeCourseInviteLink = `${window.location.origin}${window.location.pathname}?course=${encodeURIComponent(newId)}&token=${encodeURIComponent(inviteToken)}`;
-        if (typeof showToast === 'function') showToast('Private course created!', 'success');
+        if (typeof showToast === 'function') showToast('New private course created with unique link!', 'success');
     }
 
     closeCourseCustomizeModal();
@@ -1001,7 +1129,7 @@ function openCourseViewerModal(course) {
     document.getElementById('viewerCourseTitle').textContent = course.title || 'Course';
     document.getElementById('viewerCourseDesc').textContent = course.description || '';
     const banner = document.getElementById('viewerCourseBanner');
-    const safeB = safeUrl(course.bannerUrl, '');
+    const safeB = (course.bannerUrl || '').startsWith('data:image/') ? course.bannerUrl : safeUrl(course.bannerUrl, '');
     if (safeB) {
         banner.src = safeB;
         banner.classList.remove('hidden');
@@ -1009,18 +1137,29 @@ function openCourseViewerModal(course) {
         banner.classList.add('hidden');
     }
     const list = document.getElementById('viewerCourseLessons');
-    const lessons = Array.isArray(course.lessons) ? course.lessons : [];
+    const lessons = Array.isArray(course.lessons)
+        ? [...course.lessons].sort((a, b) => Number(a.serial || 999) - Number(b.serial || 999))
+        : [];
     list.innerHTML = lessons.length
         ? lessons.map((l, i) => `
-            <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
-                <p class="text-xs font-bold text-cyan-300">${i + 1}. ${sanitizeHTML(l.title || 'Lesson')}</p>
+            <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <p class="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                        <span class="px-1.5 py-0.5 rounded bg-cyan-400/20 text-cyan-200 text-[10px]">#${Number(l.serial || i + 1)}</span>
+                        ${sanitizeHTML(l.title || 'Lesson')}
+                    </p>
+                    ${l.type === 'live' ? '<span class="px-2 py-0.5 rounded bg-red-600 text-white text-[9px] font-extrabold animate-pulse">LIVE CLASS</span>' : ''}
+                </div>
+                ${l.bannerUrl ? `<img src="${escapeAttr(l.bannerUrl)}" class="w-full aspect-video object-cover rounded-lg border border-white/10 bg-black">` : ''}
                 ${/^https?:\/\//i.test(l.urlOrNote || '') && /\.(mp4|webm|ogg)(\?|$)/i.test(l.urlOrNote || '')
                     ? `<video src="${escapeAttr(l.urlOrNote)}" controls class="w-full rounded-lg bg-black max-h-48"></video>`
-                    : `<p class="text-xs text-gray-300 break-all">${sanitizeHTML(l.urlOrNote || '')}</p>`
+                    : (/^https?:\/\//i.test(l.urlOrNote || '')
+                        ? `<a href="${escapeAttr(l.urlOrNote)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${l.type === 'live' ? 'bg-red-500 text-white' : 'bg-cyan-400 text-black'} text-[11px] font-extrabold">${l.type === 'live' ? 'Join Live Stream' : 'Open Class Link'} <i class="fa-solid fa-arrow-up-right-from-square"></i></a>`
+                        : `<p class="text-xs text-gray-300 break-all">${sanitizeHTML(l.urlOrNote || '')}</p>`)
                 }
             </div>
         `).join('')
-        : '<p class="text-xs text-gray-400">No lessons added yet.</p>';
+        : '<p class="text-xs text-gray-400">No classes uploaded yet.</p>';
     document.getElementById('zynqraCourseViewerModal').classList.remove('hidden');
 }
 
@@ -1035,9 +1174,9 @@ async function renderCoursesTabPanel(panel, cleanEmail, isOwnProfile) {
         const snap = await dbInst.collection('courses').where('ownerEmail', '==', cleanEmail).get();
         const createBar = isOwnProfile ? `
             <div class="flex items-center justify-between mb-3">
-                <p class="text-xs font-bold text-cyan-300"><i class="fa-solid fa-graduation-cap mr-1"></i> Private Courses</p>
+                <p class="text-xs font-bold text-cyan-300"><i class="fa-solid fa-graduation-cap mr-1"></i> Private Courses (${snap.size})</p>
                 <button type="button" data-profile-action="create-course" class="px-3.5 py-1.5 rounded-full bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
-                    <i class="fa-solid fa-plus mr-1"></i> Create Course
+                    <i class="fa-solid fa-plus mr-1"></i> New Course
                 </button>
             </div>
         ` : '';
@@ -1056,16 +1195,20 @@ async function renderCoursesTabPanel(panel, cleanEmail, isOwnProfile) {
                 const eSnap = await dbInst.collection('courseEnrollments').doc(`${cid}_${myEmail}`).get().catch(() => null);
                 isApprovedBuyer = Boolean(eSnap && eSnap.exists && eSnap.data().status === 'approved');
             }
-            const banner = safeUrl(c.bannerUrl, 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=1000&auto=format&fit=crop');
+            const banner = (c.bannerUrl || '').startsWith('data:image/')
+                ? c.bannerUrl
+                : safeUrl(c.bannerUrl, 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=1000&auto=format&fit=crop');
             const inviteLink = `${window.location.origin}${window.location.pathname}?course=${encodeURIComponent(cid)}&token=${encodeURIComponent(c.inviteToken || '')}`;
+            const liveCount = Array.isArray(c.lessons) ? c.lessons.filter(l => l.type === 'live').length : 0;
 
             return `
-                <div class="bg-[#161616] border border-white/10 rounded-2xl overflow-hidden">
+                <div class="bg-[#161616] border border-white/10 rounded-2xl overflow-hidden shadow-lg">
                     <div class="relative aspect-video bg-black">
                         <img src="${escapeAttr(banner)}" class="w-full h-full object-cover">
-                        <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-cyan-300 text-[10px] font-bold">
-                            <i class="fa-solid fa-lock mr-1"></i> Private Course • ${Number(c.price || 0)} BDT
+                        <span class="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/80 text-cyan-300 text-[10px] font-bold">
+                            <i class="fa-solid fa-lock mr-1"></i> ${Number(c.price || 0)} BDT
                         </span>
+                        ${liveCount > 0 ? `<span class="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-extrabold animate-pulse">LIVE</span>` : ''}
                     </div>
                     <div class="p-3.5 space-y-2">
                         <h4 class="text-white font-bold text-sm">${sanitizeHTML(c.title || 'Untitled Course')}</h4>
@@ -1073,7 +1216,7 @@ async function renderCoursesTabPanel(panel, cleanEmail, isOwnProfile) {
                         ${isOwner ? `
                             <div class="flex flex-wrap gap-2 pt-1">
                                 <button type="button" data-customize-course="${escapeAttr(cid)}" class="px-3 py-1.5 rounded-lg bg-cyan-400 text-black font-bold text-[11px] cursor-pointer">
-                                    <i class="fa-solid fa-sliders mr-1"></i> Customize / Upload
+                                    <i class="fa-solid fa-sliders mr-1"></i> Manage / Live
                                 </button>
                                 <button type="button" data-copy-invite="${escapeAttr(inviteLink)}" class="px-3 py-1.5 rounded-lg bg-white/10 text-white font-bold text-[11px] cursor-pointer">
                                     Copy Link
@@ -1085,7 +1228,7 @@ async function renderCoursesTabPanel(panel, cleanEmail, isOwnProfile) {
                             </button>
                         ` : `
                             <button type="button" data-join-course="${escapeAttr(cid)}" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-amber-300 font-bold text-[11px] cursor-pointer">
-                                <i class="fa-solid fa-lock mr-1"></i> Locked • Request Join via Link
+                                <i class="fa-solid fa-lock mr-1"></i> Locked • Request Join
                             </button>
                         `}
                     </div>
@@ -1111,16 +1254,16 @@ function renderTabbedChannelContent(containerId, targetEmail, isOwnProfile = fal
     const liveVideos = userVideos.filter(v => Boolean(v.isLive));
     const userPosts = postsList.filter(p => _zynqraNormEmail(p.authorEmail) === cleanEmail);
 
-    const activeTabClass = 'px-2.5 py-1 rounded-full bg-cyan-400 text-black text-[10.5px] font-extrabold shrink-0 cursor-pointer transition whitespace-nowrap leading-tight';
-    const idleTabClass = 'px-2.5 py-1 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-[10.5px] font-bold shrink-0 cursor-pointer transition whitespace-nowrap leading-tight';
+    const activeTabClass = 'px-3 py-1.5 rounded-full bg-cyan-400 text-[#050b14] text-[11px] font-extrabold shrink-0 cursor-pointer transition whitespace-nowrap leading-tight shadow';
+    const idleTabClass = 'px-3 py-1.5 rounded-full bg-[#1a2234] text-gray-200 hover:bg-white/15 text-[11px] font-bold shrink-0 cursor-pointer transition whitespace-nowrap leading-tight';
 
     container.innerHTML = `
-        <div class="yt-channel-tabs-bar flex items-center gap-1.5 px-3 pt-2 pb-2 border-b border-white/10 overflow-x-auto bg-[#0b0f17]">
+        <div class="yt-channel-tabs-bar flex items-center gap-2 px-3 pt-2.5 pb-2.5 border-b border-white/10 overflow-x-auto bg-[#0b0f17]">
             <button type="button" class="yt-channel-tab ${activeTabClass}" data-ch-tab="videos">Videos (${longVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="shorts">Shorts (${shortVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="live">Live (${liveVideos.length})</button>
             <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="posts">Posts (${userPosts.length})</button>
-            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[9.5px] text-cyan-300"></i>Courses</button>
+            <button type="button" class="yt-channel-tab ${idleTabClass}" data-ch-tab="courses"><i class="fa-solid fa-lock mr-1 text-[10px] text-cyan-300"></i>Courses</button>
         </div>
         <div id="${escapeAttr(containerId)}_tabPanel" class="p-4"></div>
     `;
@@ -1250,7 +1393,7 @@ function loadUserProfile() {
             <div class="relative w-full h-36 sm:h-48 bg-dark-800 overflow-hidden">
                 <img src="${escapeAttr(displayBanner)}" class="w-full h-full object-cover">
                 <button type="button" data-profile-action="edit-profile" class="relative z-10 absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/80 hover:bg-black text-white text-xs font-bold border border-white/20 cursor-pointer">
-                    <i class="fa-solid fa-camera mr-1 text-cyan-300"></i> Edit Banner & Info
+                    <i class="fa-solid fa-camera mr-1 text-cyan-300"></i> Edit Cover
                 </button>
             </div>
             <div class="px-4 pt-3 pb-4 flex flex-col gap-3 border-b border-white/10 bg-[#0f0f0f]">
@@ -1284,7 +1427,7 @@ function loadUserProfile() {
                         <i class="fa-solid fa-graduation-cap mr-1"></i>Course
                     </button>
                     <button type="button" data-profile-action="messenger" class="px-2.5 py-2 rounded-xl bg-emerald-400 text-black font-extrabold text-[11px] cursor-pointer truncate">
-                        <i class="fa-solid fa-comment-dots mr-1"></i>Msg Requests
+                        <i class="fa-solid fa-comment-dots mr-1"></i>Messenger
                     </button>
                     <button type="button" data-profile-action="notifications" class="px-2.5 py-2 rounded-xl bg-amber-400/20 border border-amber-400/40 text-amber-300 font-bold text-[11px] cursor-pointer truncate">
                         <i class="fa-solid fa-bell mr-1"></i>Notifications
@@ -1679,7 +1822,7 @@ function _zynqraHandleProfileDelegate(e) {
             saveCourseCustomization();
             break;
         case 'messenger':
-            _zynqraOpenMessengerRequestsModal();
+            _zynqraNavigateSection('messenger');
             break;
         case 'notifications':
             openCourseRequestsNotificationsModal();
