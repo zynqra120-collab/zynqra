@@ -8,7 +8,7 @@ const ZYNQRA_ELIGIBILITY_RULES = {
     minViews: 5000000
 };
 
-const ZYNQRA_RATE_PER_1K_BDT = 1; // Phase 3: 1000 views = 1 BDT
+const ZYNQRA_RATE_PER_1K_BDT = 1; // 1000 views = 1 BDT
 const ZYNQRA_AUTO_HIDE_REPORT_THRESHOLD = 10;
 const ZYNQRA_MAX_RESTRICT_STRIKES = 7;
 const ZYNQRA_AD_PAYMENT_NUMBER = '01902546598';
@@ -16,7 +16,8 @@ const ZYNQRA_AD_DAILY_RATE_BDT = 250;
 
 let _zynqraMonetizationStep = 1;
 let _zynqraSettingsTab = 'general';
-const _zynqraNavHistory = [];
+const _zynqraNavStack = [];
+let _zynqraIsGoingBack = false;
 
 function _zynqraSafeNum(val, fallback = 0) {
     const n = Number(val);
@@ -33,12 +34,6 @@ function _zynqraEscape(str) {
         .replace(/'/g, '&#39;');
 }
 
-function _zynqraSafeHref(url) {
-    const s = String(url || '').trim();
-    if (/^https?:\/\//i.test(s)) return s;
-    return '#';
-}
-
 function _zynqraNormEmail(email) {
     return String(email || '').toLowerCase().trim();
 }
@@ -48,31 +43,77 @@ function _zynqraIsAdminUser() {
     return Boolean(window.currentUser?.isAdmin || email === 'sadhinahmed718@gmail.com');
 }
 
-// Navigation stack so Back always returns cleanly
-window.zynqraNavigateTo = function (pageId, pushHistory = true) {
-    const currentActive = document.querySelector('[id^="page-"]:not(.hidden)');
-    const currentId = currentActive ? currentActive.id.replace(/^page-/, '') : 'home';
-    if (pushHistory && currentId && currentId !== pageId) {
-        _zynqraNavHistory.push(currentId);
+// =========================================================================
+// NAVIGATION STACK & BACK FIX (Prevents getting stuck on any page)
+// =========================================================================
+function _zynqraShowOnlyPage(pageId) {
+    const cleanId = String(pageId || 'home').replace(/^page-/, '');
+    const targetEl = document.getElementById(`page-${cleanId}`);
+    if (!targetEl) return;
+
+    document.querySelectorAll('[id^="page-"]').forEach(el => {
+        if (el === targetEl) {
+            el.classList.remove('hidden');
+            el.style.display = 'block';
+        } else {
+            el.classList.add('hidden');
+            el.style.display = 'none';
+        }
+    });
+
+    if (cleanId !== 'messenger') {
+        document.body.classList.remove('zynqra-messenger-active');
     }
-    if (typeof window.switchPage === 'function') {
-        window.switchPage(pageId);
+
+    if (cleanId === 'analytics') loadAnalytics();
+    if (cleanId === 'monetization') initializeMonetizationHub();
+    if (cleanId === 'settings-hub') renderSettingsAndSafetyHub();
+    if (cleanId === 'notifications') loadNotificationsList();
+    if (cleanId === 'downloads') loadOfflineDownloadsUI();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+(function installZynqraNavigationGuard() {
+    if (window._zynqraNavGuarded) return;
+    window._zynqraNavGuarded = true;
+
+    const origSwitchPage = typeof window.switchPage === 'function' ? window.switchPage : null;
+    window.switchPage = function (pageId, opts = {}) {
+        const cleanId = String(pageId || 'home').replace(/^page-/, '');
+        const currentActive = Array.from(document.querySelectorAll('[id^="page-"]'))
+            .find(el => !el.classList.contains('hidden') && el.style.display !== 'none');
+        const currentId = currentActive ? currentActive.id.replace(/^page-/, '') : 'home';
+
+        if (!_zynqraIsGoingBack && !opts.replace && currentId && currentId !== cleanId) {
+            _zynqraNavStack.push(currentId);
+            if (_zynqraNavStack.length > 30) _zynqraNavStack.shift();
+        }
+
+        if (origSwitchPage) {
+            try { origSwitchPage(cleanId); } catch (_) {}
+        }
+        _zynqraShowOnlyPage(cleanId);
+    };
+})();
+
+window.zynqraGoBack = function (fallbackPage = 'profile') {
+    _zynqraIsGoingBack = true;
+    try {
+        const prev = _zynqraNavStack.pop();
+        const target = prev || fallbackPage;
+        if (typeof window.switchPage === 'function') {
+            window.switchPage(target, { replace: true });
+        } else {
+            _zynqraShowOnlyPage(target);
+        }
+    } finally {
+        _zynqraIsGoingBack = false;
     }
-    if (pageId === 'monetization') initializeMonetizationHub();
-    else if (pageId === 'settings-hub') renderSettingsAndSafetyHub();
-    else if (pageId === 'analytics') loadAnalytics();
 };
 
-window.zynqraGoBack = function (fallback = 'home') {
-    const prev = _zynqraNavHistory.pop() || fallback;
-    if (typeof window.switchPage === 'function') {
-        window.switchPage(prev);
-    }
-    if (prev === 'monetization') initializeMonetizationHub();
-    else if (prev === 'settings-hub') renderSettingsAndSafetyHub();
-    else if (prev === 'analytics') loadAnalytics();
-};
-
+// =========================================================================
+// ANTI-BOT / ANTI-CHEAT CREATOR METRICS
+// =========================================================================
 function _zynqraSessionGuardKey(email, allVideos) {
     const sig = allVideos.slice(0, 20).map(v => `${v.id || v.docId || ''}:${_zynqraSafeNum(v.views, 0)}`).join('|');
     let hash = 0;
@@ -132,11 +173,8 @@ function _zynqraGetCreatorMetrics() {
     const isBlocked = Boolean(window.currentUser?.isBlocked || restrictStrikes >= ZYNQRA_MAX_RESTRICT_STRIKES);
 
     const estimatedBdt = (totalViews / 1000) * ZYNQRA_RATE_PER_1K_BDT;
-    const finalizedBdt = _zynqraSafeNum(
-        window.currentUser?.finalizedEarningsBdt ?? window.currentUser?.walletBalanceBdt,
-        estimatedBdt * 0.85
-    );
-    const usdRate = _zynqraSafeNum(window.USD_TO_BDT_RATE, 120);
+    const withdrawnBdt = _zynqraSafeNum(window.currentUser?.withdrawnBdt ?? window.currentUser?.totalWithdrawnBdt, 0);
+    const availableBdt = Math.max(0, estimatedBdt - withdrawnBdt);
 
     const eligible =
         !isBlocked &&
@@ -159,9 +197,8 @@ function _zynqraGetCreatorMetrics() {
         isBlocked,
         tamperDetected,
         estimatedBdt,
-        finalizedBdt,
-        estimatedUsd: estimatedBdt / usdRate,
-        finalizedUsd: finalizedBdt / usdRate,
+        withdrawnBdt,
+        availableBdt,
         eligible
     };
 }
@@ -170,17 +207,12 @@ function _zynqraGetCreatorMetrics() {
 // HAMBURGER MENU SETTINGS AUTO-INJECTOR
 // =========================================================================
 function ensureHamburgerSettingsOption() {
-    const candidates = [
-        document.getElementById('hamburgerMenuDrawer'),
-        document.getElementById('sideDrawer'),
-        document.getElementById('mobileMenuDrawer'),
-        ...Array.from(document.querySelectorAll('nav, aside, div')).filter(el => {
-            const txt = el.textContent || '';
-            return txt.includes('Monetization Hub') && txt.includes('Privacy & Terms') && el.children.length <= 24;
-        })
-    ].filter(Boolean);
+    const containers = Array.from(document.querySelectorAll('nav, aside, div')).filter(el => {
+        const txt = el.textContent || '';
+        return txt.includes('Monetization Hub') && txt.includes('Privacy & Terms') && el.children.length <= 25;
+    });
 
-    for (const container of candidates) {
+    for (const container of containers) {
         if (container.querySelector('[data-zynqra-settings-btn="1"]')) continue;
         const monBtn = Array.from(container.querySelectorAll('button, a, div')).find(el =>
             (el.textContent || '').trim().includes('Monetization Hub')
@@ -194,7 +226,8 @@ function ensureHamburgerSettingsOption() {
             e.preventDefault();
             e.stopPropagation();
             if (typeof closeHamburgerMenu === 'function') closeHamburgerMenu();
-            window.zynqraNavigateTo('settings-hub');
+            _zynqraSettingsTab = 'general';
+            window.switchPage('settings-hub');
         };
         if (monBtn && monBtn.parentElement) {
             monBtn.parentElement.insertBefore(btn, monBtn.nextSibling);
@@ -234,30 +267,30 @@ function loadAnalytics() {
                     <td class="py-2.5 pr-3 text-white font-semibold truncate max-w-[180px]">${_zynqraEscape(v.title || 'Untitled')}</td>
                     <td class="py-2.5 px-2 text-brand-cyan font-bold">${formatNumber(vViews)}</td>
                     <td class="py-2.5 px-2 text-gray-300">${formatNumber(vLikes)}</td>
-                    <td class="py-2.5 px-2 text-emerald-400 font-bold">৳${vEst}</td>
+                    <td class="py-2.5 px-2 text-emerald-400 font-bold">৳${vEst} BDT</td>
                     <td class="py-2.5 pl-2 text-gray-400">${v.isShort ? 'Short' : 'Video'}</td>
                 </tr>
             `;
         }).join('');
 
     page.innerHTML = `
-        <div class="p-4 sm:p-6 space-y-5 pb-24">
+        <div class="p-4 sm:p-6 space-y-5 pb-24 max-w-4xl mx-auto">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                    <button type="button" onclick="zynqraGoBack('profile')" class="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer">← Back</button>
-                    <div>
-                        <h2 class="text-white font-extrabold text-lg sm:text-xl">Channel Analytics Pro</h2>
-                        <p class="text-xs text-gray-400">Anti-bot verified retention, CTR, format mix & CSV export</p>
-                    </div>
+                <div>
+                    <h2 class="text-white font-extrabold text-lg sm:text-xl">Channel Analytics Pro</h2>
+                    <p class="text-xs text-gray-400">Anti-bot verified retention, CTR, format mix & BDT revenue</p>
                 </div>
-                <button type="button" onclick="exportZynqraAnalyticsCSV()" class="px-3.5 py-1.5 rounded-full bg-brand-cyan/15 border border-brand-cyan/40 text-brand-cyan text-xs font-bold cursor-pointer">
-                    <i class="fa-solid fa-download mr-1"></i>CSV
-                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="exportZynqraAnalyticsCSV()" class="px-3.5 py-1.5 rounded-full bg-brand-cyan/15 border border-brand-cyan/40 text-brand-cyan text-xs font-bold cursor-pointer">
+                        <i class="fa-solid fa-download mr-1"></i>CSV
+                    </button>
+                    <button type="button" onclick="zynqraGoBack('profile')" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white text-xs font-bold cursor-pointer">← Back</button>
+                </div>
             </div>
 
             ${m.tamperDetected ? `
                 <div class="p-3.5 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-bold">
-                    Security Shield: Unusual spike detected. Earnings & watch hours are held for anti-bot audit.
+                    Security Shield: Unusual view spike detected. Earnings are held for anti-bot audit.
                 </div>
             ` : ''}
 
@@ -278,9 +311,9 @@ function loadAnalytics() {
                     <p class="text-[11px] text-gray-400 mt-1">Engagement ${engagementRate}%</p>
                 </div>
                 <div class="bg-[#161616] border border-white/10 rounded-2xl p-4">
-                    <p class="text-gray-400 text-xs">Est. CTR & RPM</p>
+                    <p class="text-gray-400 text-xs">Est. CTR & Rate</p>
                     <p class="text-purple-300 font-black text-xl mt-1">${estCtr}%</p>
-                    <p class="text-[11px] text-emerald-400 mt-1">৳${ZYNQRA_RATE_PER_1K_BDT} / 1K views</p>
+                    <p class="text-[11px] text-emerald-400 mt-1">৳${ZYNQRA_RATE_PER_1K_BDT} BDT / 1K</p>
                 </div>
             </div>
 
@@ -298,7 +331,7 @@ function loadAnalytics() {
             <div class="bg-[#161616] border border-white/10 rounded-2xl p-4 space-y-3">
                 <div class="flex items-center justify-between">
                     <h3 class="text-white font-bold text-sm">Top Performing Content</h3>
-                    <button type="button" onclick="zynqraNavigateTo('monetization')" class="text-xs text-brand-cyan font-bold cursor-pointer">Open Monetization →</button>
+                    <button type="button" onclick="window.switchPage('monetization')" class="text-xs text-brand-cyan font-bold cursor-pointer">Open Monetization →</button>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left">
@@ -342,7 +375,7 @@ window.exportZynqraAnalyticsCSV = function () {
 };
 
 // =========================================================================
-// MULTI-STEP MONETIZATION HUB + ADMIN CASH CONFIRMATION MESSAGE
+// MULTI-STEP PAGE-BASED MONETIZATION HUB (BDT + Admin Cash Confirmation)
 // =========================================================================
 window.goMonetizationStep = function (step) {
     const m = _zynqraGetCreatorMetrics();
@@ -376,7 +409,7 @@ function initializeMonetizationHub() {
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
                         <h3 class="text-white font-bold text-sm">Step 1 • Creator Eligibility Check</h3>
-                        <p class="text-xs text-gray-400">Once all rules pass, Next Step unlocks automatically.</p>
+                        <p class="text-xs text-gray-400">Once all rules pass, Next Step page unlocks automatically.</p>
                     </div>
                     <button
                         type="button"
@@ -384,9 +417,10 @@ function initializeMonetizationHub() {
                         class="px-4 py-2 rounded-xl text-xs font-extrabold ${m.eligible
                             ? 'bg-emerald-400 hover:bg-emerald-300 text-black cursor-pointer'
                             : 'bg-white/10 text-gray-500 cursor-not-allowed'}">
-                        ${m.eligible ? 'Next Step →' : 'Pending'}
+                        ${m.eligible ? 'Next Step: Verification →' : 'Requirements Pending'}
                     </button>
                 </div>
+
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div class="p-3 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between">
                         <span class="text-gray-300">Verification & Strikes (${m.restrictStrikes}/7)</span>
@@ -410,34 +444,33 @@ function initializeMonetizationHub() {
     } else if (_zynqraMonetizationStep === 2) {
         stepContent = `
             <div class="bg-[#161616] border border-brand-cyan/30 rounded-2xl p-5 space-y-4">
-                <h3 class="text-white font-bold text-sm">Step 2 • Identity & Tax Declaration</h3>
+                <h3 class="text-white font-bold text-sm">Step 2 • Identity, Tax & Originality Declaration</h3>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input id="monetLegalName" type="text" placeholder="Full Legal Name" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                    <input id="monetLegalName" type="text" placeholder="Full Legal Name (NID / Passport)" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
                     <input id="monetTaxId" type="text" placeholder="e-TIN / Tax ID" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
                 </div>
                 <div class="flex items-center justify-between">
                     <button type="button" onclick="goMonetizationStep(1)" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
-                    <button type="button" onclick="goMonetizationStep(3)" class="px-5 py-2 rounded-xl bg-brand-cyan text-black text-xs font-extrabold cursor-pointer">Next: Payout →</button>
+                    <button type="button" onclick="goMonetizationStep(3)" class="px-5 py-2 rounded-xl bg-brand-cyan text-black text-xs font-extrabold cursor-pointer">Next: Payout Setup →</button>
                 </div>
             </div>
         `;
     } else if (_zynqraMonetizationStep === 3) {
         stepContent = `
             <div class="bg-[#161616] border border-emerald-400/30 rounded-2xl p-5 space-y-4">
-                <h3 class="text-white font-bold text-sm">Step 3 • Payout Pipeline</h3>
+                <h3 class="text-white font-bold text-sm">Step 3 • Payout Setup (BDT)</h3>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <select id="payoutChannelSelect" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <option value="cash_check">Cash / Cheque</option>
                         <option value="bkash">bKash</option>
                         <option value="nagad">Nagad</option>
                         <option value="bank_transfer">Bank Transfer</option>
                     </select>
-                    <input id="payoutAccountInput" type="text" placeholder="Account / Mobile / Reference" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                    <input id="payoutAccountInput" type="text" placeholder="Account / Mobile Number" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
                     <input id="payoutAmountInput" type="number" min="100" placeholder="Withdraw Amount (BDT)" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
                 </div>
                 <div class="flex items-center justify-between">
                     <button type="button" onclick="goMonetizationStep(2)" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
-                    <button type="button" onclick="goMonetizationStep(4)" class="px-5 py-2 rounded-xl bg-emerald-400 text-black text-xs font-extrabold cursor-pointer">Next: Review →</button>
+                    <button type="button" onclick="goMonetizationStep(4)" class="px-5 py-2 rounded-xl bg-emerald-400 text-black text-xs font-extrabold cursor-pointer">Next: Final Review →</button>
                 </div>
             </div>
         `;
@@ -445,6 +478,7 @@ function initializeMonetizationHub() {
         stepContent = `
             <div class="bg-[#161616] border border-emerald-400/40 rounded-2xl p-5 space-y-4">
                 <h3 class="text-white font-bold text-sm">Step 4 • Final Review & Submit</h3>
+                <p class="text-xs text-gray-300">Available BDT: <span class="text-emerald-400 font-bold">৳${m.availableBdt.toFixed(2)} BDT</span></p>
                 <div class="flex flex-wrap items-center gap-2.5">
                     <button type="button" onclick="goMonetizationStep(3)" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
                     <button type="button" onclick="submitMonetizationApplication()" class="px-5 py-2 rounded-xl bg-brand-cyan text-black text-xs font-extrabold cursor-pointer">Submit Application</button>
@@ -455,18 +489,16 @@ function initializeMonetizationHub() {
     }
 
     page.innerHTML = `
-        <div class="p-4 sm:p-6 space-y-5 pb-24">
+        <div class="p-4 sm:p-6 space-y-5 pb-24 max-w-4xl mx-auto">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                    <button type="button" onclick="zynqraGoBack('home')" class="px-3 py-1.5 rounded-full bg-white/10 text-white text-xs font-bold cursor-pointer">← Back</button>
-                    <div>
-                        <h2 class="text-white font-extrabold text-lg sm:text-xl">Zynqra Monetization Hub</h2>
-                        <p class="text-xs text-gray-400">Multi-step eligibility, anti-bot wallet & cash confirmation</p>
-                    </div>
+                <div>
+                    <h2 class="text-white font-extrabold text-lg sm:text-xl">Zynqra Monetization Hub</h2>
+                    <p class="text-xs text-gray-400">Multi-step eligibility, BDT wallet & cash payout confirmation</p>
                 </div>
                 <div class="flex items-center gap-2">
                     ${statusBadge}
-                    <button type="button" onclick="zynqraNavigateTo('settings-hub')" class="px-3.5 py-1.5 rounded-full bg-brand-cyan/15 border border-brand-cyan/40 text-brand-cyan text-xs font-bold cursor-pointer">Settings</button>
+                    <button type="button" onclick="_zynqraSettingsTab='general';window.switchPage('settings-hub');" class="px-3.5 py-1.5 rounded-full bg-brand-cyan/15 border border-brand-cyan/40 text-brand-cyan text-xs font-bold cursor-pointer">Settings</button>
+                    <button type="button" onclick="zynqraGoBack('profile')" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white text-xs font-bold cursor-pointer">← Back</button>
                 </div>
             </div>
 
@@ -482,140 +514,125 @@ function initializeMonetizationHub() {
                 <div class="bg-[#161616] border border-brand-cyan/30 rounded-2xl p-5 space-y-1">
                     <p class="text-xs text-gray-400">Estimated Earnings (1,000 views = ৳1)</p>
                     <p class="text-2xl font-black text-brand-cyan">৳${m.estimatedBdt.toFixed(2)} BDT</p>
-                    <p class="text-xs text-gray-400">~$${m.estimatedUsd.toFixed(2)} USD</p>
+                    <p class="text-[11px] text-gray-400">Available: ৳${m.availableBdt.toFixed(2)} BDT</p>
                 </div>
                 <div class="bg-[#161616] border border-emerald-400/30 rounded-2xl p-5 space-y-1">
-                    <p class="text-xs text-gray-400">Finalized Balance (Cleared)</p>
-                    <p class="text-2xl font-black text-emerald-400">৳${m.finalizedBdt.toFixed(2)} BDT</p>
-                    <p class="text-xs text-gray-400">~$${m.finalizedUsd.toFixed(2)} USD</p>
+                    <p class="text-xs text-gray-400">Total Withdrawn</p>
+                    <p class="text-2xl font-black text-emerald-400">৳${m.withdrawnBdt.toFixed(2)} BDT</p>
+                    <p class="text-[11px] text-gray-400">BDT Settlement</p>
                 </div>
+            </div>
+
+            <div class="bg-[#161616] border border-white/10 rounded-2xl p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h3 class="text-white font-bold text-sm">Admin Cash / Payout Status & Confirmation</h3>
+                        <p class="text-xs text-gray-400">Confirm when Admin sends cash payout to your account.</p>
+                    </div>
+                    ${_zynqraIsAdminUser() ? `<button type="button" onclick="adminSendCashPayout()" class="px-3.5 py-2 rounded-xl bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">Admin: Send Cash</button>` : ''}
+                </div>
+                <div id="myPayoutStatusList" class="space-y-2 text-xs text-gray-300">Loading payout status...</div>
             </div>
 
             ${stepContent}
-
-            <!-- Admin Cash / Payout Confirmation Box -->
-            <div class="bg-[#161616] border border-emerald-400/30 rounded-2xl p-5 space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                        <h3 class="text-white font-bold text-sm">Admin Cash / Payout Messages</h3>
-                        <p class="text-xs text-gray-400">Confirm when you receive cash or cheque sent by Admin.</p>
-                    </div>
-                    ${_zynqraIsAdminUser() ? `<button type="button" onclick="adminSendCashMessage()" class="px-3.5 py-2 rounded-xl bg-emerald-400 text-black text-xs font-extrabold cursor-pointer">Admin: Send Cash</button>` : ''}
-                </div>
-                <div id="monetizationPayoutMessages" class="space-y-2 text-xs text-gray-300">Loading payout messages...</div>
-            </div>
         </div>
     `;
 
-    loadMonetizationPayoutMessages(m.authEmail);
+    loadMyPayoutStatus(m.authEmail);
 }
 
-async function loadMonetizationPayoutMessages(email) {
-    const box = document.getElementById('monetizationPayoutMessages');
+async function loadMyPayoutStatus(email) {
+    const box = document.getElementById('myPayoutStatusList');
     if (!box) return;
     if (!email || typeof db === 'undefined') {
-        box.innerHTML = '<p class="text-gray-400">Sign in to view cash & payout confirmations.</p>';
+        box.innerHTML = '<p class="text-gray-400">Sign in to view payout confirmations.</p>';
         return;
     }
     try {
-        const snap = await db.collection('payoutRequests').where('ownerEmail', '==', email).limit(15).get();
-        const docs = snap.docs
-            .map(d => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-
-        if (!docs.length) {
-            box.innerHTML = '<p class="text-gray-400">No cash or payout dispatches yet.</p>';
+        const snap = await db.collection('payoutRequests').where('ownerEmail', '==', email).limit(10).get();
+        if (snap.empty) {
+            box.innerHTML = '<p class="text-gray-400">No cash payouts sent or requested yet.</p>';
             return;
         }
-
-        box.innerHTML = docs.map(item => {
-            const isSent = item.status === 'cash_sent' || item.status === 'paid' || item.status === 'approved';
-            const confirmed = Boolean(item.receivedConfirmed);
+        box.innerHTML = snap.docs.map(doc => {
+            const d = doc.data() || {};
+            const amt = _zynqraSafeNum(d.amountBdt, 0).toFixed(2);
+            const isSent = d.status === 'cash_sent' || d.status === 'approved';
+            const confirmed = Boolean(d.userConfirmedReceived);
             return `
                 <div class="p-3 rounded-xl bg-black/50 border border-white/10 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <p class="text-white font-bold">৳${_zynqraSafeNum(item.amountBdt, 0)} • ${_zynqraEscape(item.channel || 'cash_check')}</p>
-                        <p class="text-[11px] text-gray-400">${_zynqraEscape(item.adminMessage || item.account || 'Payout record')}</p>
+                        <p class="text-white font-bold">৳${amt} BDT • ${_zynqraEscape(d.channel || 'cash')}</p>
+                        <p class="text-[11px] text-gray-400">${isSent ? (confirmed ? 'Received & Confirmed' : 'Admin sent cash — please confirm receipt') : 'Pending review'}</p>
                     </div>
-                    <div class="flex items-center gap-2">
-                        <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${confirmed ? 'bg-emerald-500/20 text-emerald-300' : (isSent ? 'bg-brand-cyan/20 text-brand-cyan' : 'bg-amber-500/20 text-amber-300')}">
-                            ${confirmed ? 'Received ✓' : (isSent ? 'Cash Sent' : 'Pending')}
-                        </span>
-                        ${isSent && !confirmed ? `<button type="button" onclick="confirmCashReceived('${item.id}')" class="px-3 py-1 rounded-lg bg-emerald-400 text-black text-[11px] font-black cursor-pointer">Confirm Received</button>` : ''}
-                    </div>
+                    ${isSent && !confirmed ? `<button type="button" onclick="confirmCashPayoutReceived('${doc.id}', ${amt})" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black font-black text-[11px] cursor-pointer">Confirm Received</button>` : `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${confirmed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">${confirmed ? 'Confirmed' : _zynqraEscape(d.status || 'pending')}</span>`}
                 </div>
             `;
         }).join('');
     } catch (_) {
-        box.innerHTML = '<p class="text-gray-400">No payout dispatches available right now.</p>';
+        box.innerHTML = '<p class="text-gray-400">No payout records available right now.</p>';
     }
 }
 
-window.confirmCashReceived = async function (docId) {
-    if (!docId || typeof db === 'undefined') return;
-    try {
-        await db.collection('payoutRequests').doc(docId).set({
-            receivedConfirmed: true,
-            confirmedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
-        if (typeof showToast === 'function') showToast('Confirmed: Cash/payout received!', 'success');
-        const m = _zynqraGetCreatorMetrics();
-        loadMonetizationPayoutMessages(m.authEmail);
-    } catch (_) {}
+window.adminSendCashPayout = async function () {
+    if (!_zynqraIsAdminUser()) return;
+    const recipient = _zynqraNormEmail(prompt('Recipient user email:', window.currentUser?.email || ''));
+    const amount = Number(prompt('Cash amount in BDT:', '500') || 0);
+    if (!recipient || amount <= 0) return;
+    await db.collection('payoutRequests').add({
+        ownerEmail: recipient,
+        channel: 'admin_cash',
+        account: 'Verified Cash',
+        amountBdt: amount,
+        status: 'cash_sent',
+        userConfirmedReceived: false,
+        sentAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    if (typeof showToast === 'function') showToast(`Cash ৳${amount} BDT sent to ${recipient}.`, 'success');
+    loadMyPayoutStatus(_zynqraNormEmail(window.currentUser?.email));
 };
 
-window.adminSendCashMessage = async function () {
-    if (!_zynqraIsAdminUser()) {
-        if (typeof showToast === 'function') showToast('Admin permission required.', 'error');
-        return;
-    }
-    const targetEmail = _zynqraNormEmail(prompt('Creator email to send cash/cheque notice:') || '');
-    const amountBdt = _zynqraSafeNum(prompt('Amount in BDT:') || 0, 0);
-    const note = (prompt('Cash/Cheque reference or message:') || 'Cash/Cheque dispatched by Admin').trim();
-    if (!targetEmail || amountBdt <= 0) return;
-
-    await db.collection('payoutRequests').add({
-        ownerEmail: targetEmail,
-        channel: 'cash_check',
-        amountBdt,
-        adminMessage: _zynqraEscape(note),
-        status: 'cash_sent',
-        receivedConfirmed: false,
-        sentByAdmin: true,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    if (typeof showToast === 'function') showToast('Cash dispatch notice sent!', 'success');
-    const m = _zynqraGetCreatorMetrics();
-    loadMonetizationPayoutMessages(m.authEmail);
+window.confirmCashPayoutReceived = async function (docId, amountBdt) {
+    const email = _zynqraNormEmail(window.currentUser?.email);
+    if (!email || !docId) return;
+    await db.collection('payoutRequests').doc(docId).set({
+        userConfirmedReceived: true,
+        confirmedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    const prevWithdrawn = _zynqraSafeNum(window.currentUser?.withdrawnBdt, 0);
+    const nextWithdrawn = prevWithdrawn + _zynqraSafeNum(amountBdt, 0);
+    if (window.currentUser) window.currentUser.withdrawnBdt = nextWithdrawn;
+    await db.collection('users').doc(email).set({ withdrawnBdt: nextWithdrawn }, { merge: true }).catch(() => {});
+    if (typeof showToast === 'function') showToast('Cash receipt confirmed! Total Withdrawn updated.', 'success');
+    initializeMonetizationHub();
 };
 
 window.submitMonetizationApplication = async function () {
     const m = _zynqraGetCreatorMetrics();
     if (!m.authEmail || !m.eligible) {
-        if (typeof showToast === 'function') showToast('Sign in & meet eligibility requirements first.', 'error');
+        if (typeof showToast === 'function') showToast('Eligibility requirements not met yet.', 'error');
         return;
     }
+    const legalName = (document.getElementById('monetLegalName')?.value || '').trim();
+    const taxId = (document.getElementById('monetTaxId')?.value || '').trim();
     await db.collection('monetizationApplications').doc(m.authEmail).set({
         email: m.authEmail,
-        legalName: _zynqraEscape(document.getElementById('monetLegalName')?.value || ''),
-        taxId: _zynqraEscape(document.getElementById('monetTaxId')?.value || ''),
+        legalName: _zynqraEscape(legalName),
+        taxId: _zynqraEscape(taxId),
         status: 'pending',
         appliedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
-    if (typeof showToast === 'function') showToast('Application submitted!', 'success');
+    if (typeof showToast === 'function') showToast('Monetization application submitted!', 'success');
 };
 
 window.requestMonetizationPayout = async function () {
     const m = _zynqraGetCreatorMetrics();
-    if (!m.authEmail || m.isBlocked) {
-        if (typeof showToast === 'function') showToast('Account blocked or not signed in.', 'error');
-        return;
-    }
-    const channel = document.getElementById('payoutChannelSelect')?.value || 'cash_check';
+    if (!m.authEmail || m.isBlocked) return;
+    const channel = document.getElementById('payoutChannelSelect')?.value || 'bkash';
     const account = (document.getElementById('payoutAccountInput')?.value || '').trim();
-    const amount = _zynqraSafeNum(document.getElementById('payoutAmountInput')?.value, 0);
-    if (!account || amount < 100 || amount > m.finalizedBdt) {
-        if (typeof showToast === 'function') showToast('Check payout details & finalized balance.', 'error');
+    const amount = Number(document.getElementById('payoutAmountInput')?.value || 0);
+    if (!account || amount < 100 || amount > m.availableBdt) {
+        if (typeof showToast === 'function') showToast('Enter valid account & amount within available BDT (min ৳100).', 'error');
         return;
     }
     await db.collection('payoutRequests').add({
@@ -624,36 +641,171 @@ window.requestMonetizationPayout = async function () {
         account: _zynqraEscape(account),
         amountBdt: amount,
         status: 'pending',
-        receivedConfirmed: false,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        requestedAt: firebase.firestore.FieldValue.serverTimestamp()
     });
     if (typeof showToast === 'function') showToast('Payout request submitted!', 'success');
-    loadMonetizationPayoutMessages(m.authEmail);
+    loadMyPayoutStatus(m.authEmail);
 };
 
 // =========================================================================
-// COPYRIGHT STRIKE, DISPUTE, 7-STRIKE BLOCK & AD CAMPAIGN
+// SETTINGS HUB (General, Copyright Strike & 16:9 Ad Campaign)
 // =========================================================================
+function renderSettingsAndSafetyHub() {
+    ensureHamburgerSettingsOption();
+    const page = document.getElementById('page-settings-hub');
+    if (!page) return;
+
+    const m = _zynqraGetCreatorMetrics();
+    const adSdkEnabled = localStorage.getItem('zynqra_ads_sdk_enabled') !== 'false';
+    const eventTrackingEnabled = localStorage.getItem('zynqra_event_tracking_enabled') !== 'false';
+
+    page.innerHTML = `
+        <div class="p-4 sm:p-6 space-y-5 pb-24 max-w-4xl mx-auto">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-white font-extrabold text-lg sm:text-xl">Settings, Copyright & Ad Hub</h2>
+                    <p class="text-xs text-gray-400">Restrict Strikes: ${m.restrictStrikes}/${ZYNQRA_MAX_RESTRICT_STRIKES} • Auto-Hide: ${ZYNQRA_AUTO_HIDE_REPORT_THRESHOLD} Reports</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="window.switchPage('monetization')" class="px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-bold cursor-pointer">Monetization</button>
+                    <button type="button" onclick="zynqraGoBack('home')" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white text-xs font-bold cursor-pointer">← Back</button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 text-xs font-bold">
+                ${[
+                    ['general', 'General & Safety'],
+                    ['copyright', 'Copyright Report'],
+                    ['ads', 'Ad Campaign']
+                ].map(([key, label]) => `
+                    <button type="button" onclick="_zynqraSettingsTab='${key}';renderSettingsAndSafetyHub();" class="py-2.5 rounded-xl border cursor-pointer ${_zynqraSettingsTab === key ? 'bg-brand-cyan text-black border-brand-cyan' : 'bg-[#161616] text-gray-300 border-white/10'}">${label}</button>
+                `).join('')}
+            </div>
+
+            ${_zynqraSettingsTab === 'general' ? `
+                <div class="bg-[#161616] border border-white/10 rounded-2xl p-4 space-y-3 text-xs text-gray-300">
+                    <div class="flex items-center justify-between py-2 border-b border-white/10">
+                        <div>
+                            <p class="text-white font-bold text-sm">Incognito Mode</p>
+                            <p class="text-gray-400 text-xs">Pause watch history & switch viewer mode</p>
+                        </div>
+                        <button type="button" onclick="if(typeof toggleIncognitoViewerMode==='function')toggleIncognitoViewerMode();" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white font-bold cursor-pointer">
+                            ${typeof isIncognitoMode !== 'undefined' && isIncognitoMode ? 'Active' : 'Toggle'}
+                        </button>
+                    </div>
+                    <div class="flex items-center justify-between py-2 border-b border-white/10">
+                        <div>
+                            <p class="text-white font-bold text-sm">Ads SDK & Event Tracking</p>
+                            <p class="text-gray-400 text-xs">SDK: ${adSdkEnabled ? 'Enabled' : 'Disabled'} • Events: ${eventTrackingEnabled ? 'Active' : 'Paused'}</p>
+                        </div>
+                        <button type="button" onclick="toggleZynqraAdSdkSettings()" class="px-3.5 py-1.5 rounded-full bg-brand-cyan/15 border border-brand-cyan/40 text-brand-cyan font-bold cursor-pointer">Toggle SDK</button>
+                    </div>
+                    <div class="flex items-center justify-between py-2">
+                        <div>
+                            <p class="text-white font-bold text-sm">10-Report Moderation Alert</p>
+                            <p class="text-gray-400 text-xs">At 10 reports, video hides & alerts Admin to review creator block</p>
+                        </div>
+                        <span class="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 font-bold">Active</span>
+                    </div>
+                </div>
+            ` : ''}
+
+            ${_zynqraSettingsTab === 'copyright' ? `
+                <div class="bg-[#161616] border border-red-500/30 rounded-2xl p-5 space-y-3">
+                    <h3 class="text-white font-bold text-sm">Copyright Report & Strike System</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input id="cpOrigLink" type="text" placeholder="Your Original Video Link" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <input id="cpOrigId" type="text" placeholder="Original Video ID" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <input id="cpOrigTime" type="text" placeholder="Original Upload Time" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                        <input id="cpTargetEmail" type="email" placeholder="Infringing Creator Email" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <input id="cpInfrLink" type="text" placeholder="Copied Video Link" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <input id="cpInfrId" type="text" placeholder="Copied Video ID" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <input id="cpInfrTime" type="text" placeholder="Copied Upload Time" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <input id="cpReasonInput" type="text" placeholder="Short reason for copyright claim..." class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <button type="button" onclick="submitCopyrightStrike()" class="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs cursor-pointer">Send Copyright Claim</button>
+                    </div>
+                    <div id="copyrightStrikesList" class="space-y-2 pt-2"></div>
+                </div>
+            ` : ''}
+
+            ${_zynqraSettingsTab === 'ads' ? `
+                <div class="bg-[#161616] border border-brand-cyan/30 rounded-2xl p-5 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h3 class="text-white font-bold text-sm">Paid Ad Campaign (16:9 • 5s Skip • Once/User)</h3>
+                        <span class="text-xs font-extrabold text-emerald-400">Pay: ${ZYNQRA_AD_PAYMENT_NUMBER} (৳${ZYNQRA_AD_DAILY_RATE_BDT} BDT/day)</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <input id="adCampaignTitleInput" type="text" placeholder="Campaign / Ad Title" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <input id="adTargetUrlInput" type="text" placeholder="Ad Video (16:9) or Website Link" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <select id="adRatioSelect" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                            <option value="16:9">Ratio: 16:9 (Required)</option>
+                        </select>
+                        <select id="adCountrySelect" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                            <option value="BD">Bangladesh (BD)</option>
+                            <option value="IN">India (IN)</option>
+                            <option value="US">United States (US)</option>
+                            <option value="ALL">All Countries</option>
+                        </select>
+                        <select id="adPlacementSelect" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                            <option value="preroll">Pre-roll Ad</option>
+                            <option value="midroll">Mid-roll Ad</option>
+                        </select>
+                        <input id="adDaysInput" type="number" min="1" value="1" placeholder="Days" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <input id="adSenderNumberInput" type="text" placeholder="Your Sender Number" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <input id="adAmountBdtInput" type="number" min="50" placeholder="Paid Amount (BDT)" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                        <input id="adTrxIdInput" type="text" placeholder="Transaction ID (TrxID)" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
+                    </div>
+                    <button type="button" onclick="submitPaidAdRequest()" class="px-5 py-2.5 rounded-xl bg-brand-cyan text-black font-extrabold text-xs cursor-pointer">
+                        Submit Ad & Payment Proof
+                    </button>
+                    <div id="myAdRequestsList" class="space-y-2 pt-2"></div>
+                </div>
+            ` : ''}
+        </div>
+    `;
+
+    if (m.authEmail) {
+        loadMyAdRequests(m.authEmail);
+        loadCopyrightStrikesList(m.authEmail);
+    }
+}
+
+window.toggleZynqraAdSdkSettings = function () {
+    const next = localStorage.getItem('zynqra_ads_sdk_enabled') === 'false';
+    localStorage.setItem('zynqra_ads_sdk_enabled', next ? 'true' : 'false');
+    localStorage.setItem('zynqra_event_tracking_enabled', next ? 'true' : 'false');
+    if (typeof showToast === 'function') showToast(`Ad SDK ${next ? 'enabled' : 'disabled'}.`, 'info');
+    renderSettingsAndSafetyHub();
+};
+
 window.submitCopyrightStrike = async function () {
     const m = _zynqraGetCreatorMetrics();
     if (!m.authEmail) return;
-    const origLink = _zynqraSafeHref(document.getElementById('cpOrigLink')?.value);
+    const origLink = (document.getElementById('cpOrigLink')?.value || '').trim();
     const origId = (document.getElementById('cpOrigId')?.value || '').trim();
     const origTime = (document.getElementById('cpOrigTime')?.value || '').trim();
     const targetEmail = _zynqraNormEmail(document.getElementById('cpTargetEmail')?.value || '');
-    const infrLink = _zynqraSafeHref(document.getElementById('cpInfrLink')?.value);
+    const infrLink = (document.getElementById('cpInfrLink')?.value || '').trim();
     const infrId = (document.getElementById('cpInfrId')?.value || '').trim();
     const infrTime = (document.getElementById('cpInfrTime')?.value || '').trim();
     const reason = (document.getElementById('cpReasonInput')?.value || '').trim();
-    if (origLink === '#' || infrLink === '#' || !targetEmail || !reason) {
-        if (typeof showToast === 'function') showToast('Enter valid http(s) links, email & reason.', 'error');
+    if (!origLink || !infrLink || !targetEmail || !reason) {
+        if (typeof showToast === 'function') showToast('Fill original link, infringing link, email & reason.', 'error');
         return;
     }
     const strikeRef = await db.collection('copyrightStrikes').add({
         reporterEmail: m.authEmail,
         targetEmail,
-        original: { link: origLink, videoId: _zynqraEscape(origId), publishedAt: _zynqraEscape(origTime) },
-        infringing: { link: infrLink, videoId: _zynqraEscape(infrId), publishedAt: _zynqraEscape(infrTime) },
+        original: { link: _zynqraEscape(origLink), videoId: _zynqraEscape(origId), publishedAt: _zynqraEscape(origTime) },
+        infringing: { link: _zynqraEscape(infrLink), videoId: _zynqraEscape(infrId), publishedAt: _zynqraEscape(infrTime) },
         reason: _zynqraEscape(reason),
         status: 'pending_review',
         disputeStatus: 'none',
@@ -669,13 +821,13 @@ window.submitCopyrightStrike = async function () {
         read: false,
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
-    if (typeof showToast === 'function') showToast('Copyright report sent!', 'success');
+    if (typeof showToast === 'function') showToast('Copyright report sent & user notified.', 'success');
     loadCopyrightStrikesList(m.authEmail);
 };
 
 window.disputeCopyrightStrike = async function (strikeId, reporterEmail) {
     const m = _zynqraGetCreatorMetrics();
-    const note = (prompt('Explain why this copyright claim is false (sent to Admin):') || '').trim();
+    const note = (prompt('Why is this copyright claim false? (Sent to Admin)') || '').trim();
     if (!note) return;
     await db.collection('copyrightStrikes').doc(strikeId).set({
         disputeStatus: 'disputed_to_admin',
@@ -702,8 +854,7 @@ window.adminApplyRestrictStrike = async function (strikeId, targetEmail) {
     let nextStrikes = 1;
     await db.runTransaction(async (tx) => {
         const snap = await tx.get(userRef);
-        const cur = _zynqraSafeNum(snap.data()?.restrictStrikes, 0);
-        nextStrikes = cur + 1;
+        nextStrikes = _zynqraSafeNum(snap.data()?.restrictStrikes, 0) + 1;
         tx.set(userRef, {
             restrictStrikes: nextStrikes,
             isBlocked: nextStrikes >= ZYNQRA_MAX_RESTRICT_STRIKES
@@ -734,7 +885,7 @@ async function loadCopyrightStrikesList(email) {
                     <p class="text-[11px] text-gray-400">Claimed: ${_zynqraEscape(d.infringing?.link || '')} (${_zynqraEscape(d.infringing?.publishedAt || '-')})</p>
                     <div class="flex flex-wrap gap-2 pt-1">
                         <button type="button" onclick="openCopyrightChatNotice('${_zynqraEscape(d.reporterEmail || '')}', '${_zynqraEscape(d.reason || '')}')" class="px-3 py-1 rounded-lg bg-brand-cyan/20 text-brand-cyan text-[11px] font-bold cursor-pointer">Open Message</button>
-                        <button type="button" onclick="disputeCopyrightStrike('${doc.id}', '${_zynqraEscape(d.reporterEmail || '')}')" class="px-3 py-1 rounded-lg bg-amber-500/20 text-amber-300 text-[11px] font-bold cursor-pointer">Dispute to Admin</button>
+                        <button type="button" onclick="disputeCopyrightStrike('${doc.id}', '${_zynqraEscape(d.reporterEmail || '')}')" class="px-3 py-1 rounded-lg bg-amber-500/20 text-amber-300 text-[11px] font-bold cursor-pointer">Report False Claim to Admin</button>
                         ${_zynqraIsAdminUser() ? `<button type="button" onclick="adminApplyRestrictStrike('${doc.id}', '${_zynqraEscape(d.targetEmail || '')}')" class="px-3 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer">Admin: +1 Restrict</button>` : ''}
                     </div>
                 </div>
@@ -757,21 +908,22 @@ window.submitPaidAdRequest = async function () {
     const m = _zynqraGetCreatorMetrics();
     if (!m.authEmail) return;
     const title = (document.getElementById('adCampaignTitleInput')?.value || '').trim();
-    const targetUrl = _zynqraSafeHref(document.getElementById('adTargetUrlInput')?.value);
+    const targetUrl = (document.getElementById('adTargetUrlInput')?.value || '').trim();
+    const ratio = document.getElementById('adRatioSelect')?.value || '16:9';
     const country = document.getElementById('adCountrySelect')?.value || 'BD';
     const placement = document.getElementById('adPlacementSelect')?.value || 'preroll';
     const days = Math.max(1, _zynqraSafeNum(document.getElementById('adDaysInput')?.value, 1));
     const senderNumber = (document.getElementById('adSenderNumberInput')?.value || '').trim();
     const trxId = (document.getElementById('adTrxIdInput')?.value || '').trim();
     const amountBdt = Math.max(days * ZYNQRA_AD_DAILY_RATE_BDT, _zynqraSafeNum(document.getElementById('adAmountBdtInput')?.value, days * ZYNQRA_AD_DAILY_RATE_BDT));
-    if (!title || targetUrl === '#' || !senderNumber || !trxId) {
-        if (typeof showToast === 'function') showToast('Fill title, valid URL, sender number & TrxID.', 'error');
+    if (!title || !targetUrl || !senderNumber || !trxId || ratio !== '16:9') {
+        if (typeof showToast === 'function') showToast('Fill 16:9 ad details, sender number & TrxID.', 'error');
         return;
     }
     await db.collection('adRequests').add({
         ownerEmail: m.authEmail,
         campaignTitle: _zynqraEscape(title),
-        targetUrl,
+        targetUrl: _zynqraEscape(targetUrl),
         aspectRatio: '16:9',
         country,
         placement,
@@ -785,7 +937,7 @@ window.submitPaidAdRequest = async function () {
         status: 'pending',
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
-    if (typeof showToast === 'function') showToast(`Ad submitted! Pay ৳${amountBdt} to ${ZYNQRA_AD_PAYMENT_NUMBER}.`, 'success');
+    if (typeof showToast === 'function') showToast(`Ad submitted! Pay ৳${amountBdt} BDT to ${ZYNQRA_AD_PAYMENT_NUMBER}.`, 'success');
     loadMyAdRequests(m.authEmail);
 };
 
@@ -794,7 +946,7 @@ async function loadMyAdRequests(email) {
     if (!box || !email || typeof db === 'undefined') return;
     try {
         const snap = await db.collection('adRequests').where('ownerEmail', '==', email).limit(10).get();
-        if (!snap.size) {
+        if (snap.empty) {
             box.innerHTML = '<p class="text-[11px] text-gray-500">No ad campaign requests yet.</p>';
             return;
         }
@@ -803,148 +955,23 @@ async function loadMyAdRequests(email) {
             return `
                 <div class="p-2.5 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between gap-2 text-xs">
                     <div>
-                        <p class="text-white font-bold">${_zynqraEscape(d.campaignTitle)} • ৳${_zynqraSafeNum(d.amountBdt, 0)} (${_zynqraSafeNum(d.days, 1)}d)</p>
+                        <p class="text-white font-bold">${_zynqraEscape(d.campaignTitle)} • ৳${_zynqraSafeNum(d.amountBdt, 0)} BDT</p>
                         <p class="text-[11px] text-gray-400">${_zynqraEscape(d.country || 'BD')} • ${_zynqraEscape(d.placement || 'preroll')} • 5s skip • TrxID: ${_zynqraEscape(d.trxId || '')}</p>
                     </div>
-                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-brand-cyan">${_zynqraEscape(d.status || 'pending')}</span>
+                    <div class="flex items-center gap-1.5">
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-cyan-300">${_zynqraEscape(d.status || 'pending')}</span>
+                        ${_zynqraIsAdminUser() && d.status !== 'approved' ? `<button type="button" onclick="adminApproveAdRequest('${doc.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-400 text-black text-[10px] font-black cursor-pointer">Approve</button>` : ''}
+                    </div>
                 </div>
             `;
         }).join('');
     } catch (_) {}
 }
 
-// =========================================================================
-// SETTINGS HUB (Working Tabs + Back Button)
-// =========================================================================
-function renderSettingsAndSafetyHub() {
-    ensureHamburgerSettingsOption();
-    const page = document.getElementById('page-settings-hub');
-    if (!page) return;
-
-    const m = _zynqraGetCreatorMetrics();
-    const adSdkEnabled = localStorage.getItem('zynqra_ads_sdk_enabled') !== 'false';
-    const eventTrackingEnabled = localStorage.getItem('zynqra_event_tracking_enabled') !== 'false';
-
-    page.innerHTML = `
-        <div class="p-4 sm:p-6 space-y-5 pb-24">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                    <button type="button" data-settings-back="1" class="px-3 py-1.5 rounded-full bg-white/10 text-white text-xs font-bold cursor-pointer">← Back</button>
-                    <div>
-                        <h2 class="text-white font-extrabold text-lg sm:text-xl">Settings, Copyright & Ad Hub</h2>
-                        <p class="text-xs text-gray-400">Strikes: ${m.restrictStrikes}/${ZYNQRA_MAX_RESTRICT_STRIKES} • Auto-Hide: ${ZYNQRA_AUTO_HIDE_REPORT_THRESHOLD} Reports</p>
-                    </div>
-                </div>
-                <button type="button" data-settings-monetization="1" class="px-3.5 py-1.5 rounded-full bg-brand-cyan/15 border border-brand-cyan/40 text-brand-cyan text-xs font-bold cursor-pointer">Monetization</button>
-            </div>
-
-            <div class="grid grid-cols-3 gap-2 text-xs font-bold">
-                ${[
-                    ['general', 'General'],
-                    ['copyright', 'Copyright'],
-                    ['ads', 'Ad Campaign']
-                ].map(([key, label]) => `
-                    <button type="button" data-settings-tab="${key}" class="py-2.5 rounded-xl border cursor-pointer ${_zynqraSettingsTab === key ? 'bg-brand-cyan text-black border-brand-cyan' : 'bg-[#161616] text-gray-300 border-white/10'}">${label}</button>
-                `).join('')}
-            </div>
-
-            ${_zynqraSettingsTab === 'general' ? `
-                <div class="bg-[#161616] border border-white/10 rounded-2xl p-4 space-y-3 text-xs text-gray-300">
-                    <div class="flex items-center justify-between py-2 border-b border-white/10">
-                        <div><p class="text-white font-bold text-sm">Incognito Mode</p><p class="text-gray-400 text-xs">Pause watch history</p></div>
-                        <button type="button" onclick="toggleIncognitoViewerMode()" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white font-bold cursor-pointer">Toggle</button>
-                    </div>
-                    <div class="flex items-center justify-between py-2 border-b border-white/10">
-                        <div><p class="text-white font-bold text-sm">Ads SDK & Tracking</p><p class="text-gray-400 text-xs">SDK: ${adSdkEnabled ? 'Enabled' : 'Disabled'} • Events: ${eventTrackingEnabled ? 'Active' : 'Paused'}</p></div>
-                        <button type="button" onclick="toggleZynqraAdSdkSettings()" class="px-3.5 py-1.5 rounded-full bg-brand-cyan/15 border border-brand-cyan/40 text-brand-cyan font-bold cursor-pointer">Toggle SDK</button>
-                    </div>
-                    <div class="flex items-center justify-between py-2">
-                        <div><p class="text-white font-bold text-sm">10-Report Admin Alert</p><p class="text-gray-400 text-xs">Auto-hides video & alerts Admin</p></div>
-                        <span class="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 font-bold">Active</span>
-                    </div>
-                </div>
-            ` : ''}
-
-            ${_zynqraSettingsTab === 'copyright' ? `
-                <div class="bg-[#161616] border border-red-500/30 rounded-2xl p-5 space-y-3">
-                    <h3 class="text-white font-bold text-sm">Copyright Report & Strike System</h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input id="cpOrigLink" type="text" placeholder="Your Original Video Link" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <input id="cpOrigId" type="text" placeholder="Original Video ID" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <input id="cpOrigTime" type="text" placeholder="Original Upload Time" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                        <input id="cpTargetEmail" type="email" placeholder="Infringing Creator Email" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <input id="cpInfrLink" type="text" placeholder="Copied Video Link" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <input id="cpInfrId" type="text" placeholder="Copied Video ID" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <input id="cpInfrTime" type="text" placeholder="Copied Upload Time" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                    </div>
-                    <div class="flex flex-wrap gap-2">
-                        <input id="cpReasonInput" type="text" placeholder="Short copyright reason..." class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <button type="button" onclick="submitCopyrightStrike()" class="px-5 py-2 rounded-xl bg-red-600 text-white font-extrabold text-xs cursor-pointer">Send Claim</button>
-                    </div>
-                    <div id="copyrightStrikesList" class="space-y-2 pt-2"></div>
-                </div>
-            ` : ''}
-
-            ${_zynqraSettingsTab === 'ads' ? `
-                <div class="bg-[#161616] border border-brand-cyan/30 rounded-2xl p-5 space-y-3">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <h3 class="text-white font-bold text-sm">Paid Ad Campaign (16:9 • 5s Skip • 1x/User)</h3>
-                        <span class="text-xs font-extrabold text-emerald-400">Pay: ${ZYNQRA_AD_PAYMENT_NUMBER} (৳${ZYNQRA_AD_DAILY_RATE_BDT}/day)</span>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <input id="adCampaignTitleInput" type="text" placeholder="Campaign Title" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <input id="adTargetUrlInput" type="text" placeholder="16:9 Video or Website Link" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                    </div>
-                    <div class="grid grid-cols-3 gap-2.5">
-                        <select id="adCountrySelect" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                            <option value="BD">Bangladesh (BD)</option>
-                            <option value="IN">India (IN)</option>
-                            <option value="US">USA (US)</option>
-                            <option value="ALL">All Countries</option>
-                        </select>
-                        <select id="adPlacementSelect" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                            <option value="preroll">Pre-roll</option>
-                            <option value="midroll">Mid-roll</option>
-                        </select>
-                        <input id="adDaysInput" type="number" min="1" value="1" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        <input id="adSenderNumberInput" type="text" placeholder="Your Sender Number" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <input id="adAmountBdtInput" type="number" min="50" placeholder="Paid Amount (BDT)" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <input id="adTrxIdInput" type="text" placeholder="TrxID" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                    </div>
-                    <button type="button" onclick="submitPaidAdRequest()" class="px-5 py-2.5 rounded-xl bg-brand-cyan text-black font-extrabold text-xs cursor-pointer">Submit Ad</button>
-                    <div id="myAdRequestsList" class="space-y-2 pt-2"></div>
-                </div>
-            ` : ''}
-        </div>
-    `;
-
-    page.querySelectorAll('[data-settings-tab]').forEach(btn => {
-        btn.onclick = () => {
-            _zynqraSettingsTab = btn.getAttribute('data-settings-tab');
-            renderSettingsAndSafetyHub();
-        };
-    });
-    const backBtn = page.querySelector('[data-settings-back="1"]');
-    if (backBtn) backBtn.onclick = () => window.zynqraGoBack('home');
-    const monBtn = page.querySelector('[data-settings-monetization="1"]');
-    if (monBtn) monBtn.onclick = () => window.zynqraNavigateTo('monetization');
-
-    if (m.authEmail) {
-        loadMyAdRequests(m.authEmail);
-        loadCopyrightStrikesList(m.authEmail);
-    }
-}
-
-window.toggleZynqraAdSdkSettings = function () {
-    const next = localStorage.getItem('zynqra_ads_sdk_enabled') === 'false';
-    localStorage.setItem('zynqra_ads_sdk_enabled', next ? 'true' : 'false');
-    localStorage.setItem('zynqra_event_tracking_enabled', next ? 'true' : 'false');
-    if (typeof showToast === 'function') showToast(`Ad SDK ${next ? 'enabled' : 'disabled'}.`, 'info');
-    renderSettingsAndSafetyHub();
+window.adminApproveAdRequest = async function (docId) {
+    if (!docId || typeof db === 'undefined') return;
+    await db.collection('adRequests').doc(docId).set({ status: 'approved' }, { merge: true });
+    if (typeof showToast === 'function') showToast('Ad campaign approved!', 'success');
 };
 
 window.reportZynqraVideo = async function (videoId, reason = 'Policy violation') {
@@ -952,41 +979,29 @@ window.reportZynqraVideo = async function (videoId, reason = 'Policy violation')
     if (!cleanId) return;
     const reporterEmail = _zynqraNormEmail(window.currentUser?.email || firebase.auth?.()?.currentUser?.email || 'anonymous');
     const cleanReason = _zynqraEscape(reason || 'Policy violation').slice(0, 200);
+    const videoRef = db.collection('videos').doc(cleanId);
+    let newCount = 1;
+    let shouldHide = false;
+    let ownerEmail = '';
 
-    try {
-        const videoRef = db.collection('videos').doc(cleanId);
-        let newCount = 1;
-        let shouldHide = false;
-        let ownerEmail = '';
+    await db.runTransaction(async (tx) => {
+        const snap = await tx.get(videoRef);
+        const data = snap.exists ? (snap.data() || {}) : {};
+        ownerEmail = _zynqraNormEmail(data.uploaderEmail || data.email);
+        newCount = _zynqraSafeNum(data.reportsCount, 0) + 1;
+        shouldHide = newCount >= ZYNQRA_AUTO_HIDE_REPORT_THRESHOLD;
+        tx.set(videoRef.collection('reports').doc(), { reporterEmail, reason: cleanReason, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        tx.set(videoRef, { reportsCount: newCount, ...(shouldHide ? { isFlagged: true, status: 'hidden_by_reports' } : {}) }, { merge: true });
+    });
 
-        await db.runTransaction(async (tx) => {
-            const snap = await tx.get(videoRef);
-            const data = snap.exists ? (snap.data() || {}) : {};
-            ownerEmail = _zynqraNormEmail(data.uploaderEmail || data.email);
-            newCount = _zynqraSafeNum(data.reportsCount, 0) + 1;
-            shouldHide = newCount >= ZYNQRA_AUTO_HIDE_REPORT_THRESHOLD;
-            tx.set(videoRef.collection('reports').doc(), { reporterEmail, reason: cleanReason, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-            tx.set(videoRef, { reportsCount: newCount, ...(shouldHide ? { isFlagged: true, status: 'hidden_by_reports' } : {}) }, { merge: true });
-        });
-
-        if (shouldHide) {
-            await db.collection('adminAlerts').add({
-                type: '10_reports_review',
-                videoId: cleanId,
-                creatorEmail: ownerEmail,
-                reportsCount: newCount,
-                reason: cleanReason,
-                status: 'open',
-                createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            }).catch(() => {});
-            if (Array.isArray(window.globalAllVideos)) {
-                window.globalAllVideos = window.globalAllVideos.filter(v => String(v.id || v.docId || '') !== cleanId);
-            }
-            if (typeof showToast === 'function') showToast('10 reports reached: hidden & sent to Admin.', 'warning');
-        } else if (typeof showToast === 'function') {
-            showToast(`Report submitted (${newCount}/${ZYNQRA_AUTO_HIDE_REPORT_THRESHOLD}).`, 'success');
-        }
-    } catch (_) {}
+    if (shouldHide) {
+        await db.collection('adminAlerts').add({
+            type: '10_reports_review', videoId: cleanId, creatorEmail: ownerEmail, reportsCount: newCount, reason: cleanReason, status: 'open'
+        }).catch(() => {});
+        if (typeof showToast === 'function') showToast('Video reached 10 reports: hidden & sent to Admin.', 'warning');
+    } else if (typeof showToast === 'function') {
+        showToast(`Report submitted (${newCount}/${ZYNQRA_AUTO_HIDE_REPORT_THRESHOLD}).`, 'success');
+    }
 };
 
 function loadNotificationsList() {
@@ -998,16 +1013,16 @@ function loadNotificationsList() {
         return;
     }
     db.collection('notifications').where('recipientEmail', '==', email).limit(20).get().then(snap => {
-        if (!snap.size) {
+        if (snap.empty) {
             container.innerHTML = '<p class="text-gray-400 text-xs text-center py-8">You are all caught up! No new notifications.</p>';
             return;
         }
         container.innerHTML = snap.docs.map(doc => {
             const n = doc.data() || {};
-            const isCp = n.type === 'copyright_strike';
+            const isCopyright = n.type === 'copyright_strike';
             return `
-                <div onclick="${isCp ? `openCopyrightChatNotice('${_zynqraEscape(n.openChatWith || '')}', '${_zynqraEscape(n.message || '')}')` : ''}" class="p-3.5 rounded-2xl bg-[#161616] border ${isCp ? 'border-red-500/40 cursor-pointer' : 'border-white/10'} space-y-1">
-                    <p class="text-xs font-extrabold ${isCp ? 'text-red-300' : 'text-white'}">${_zynqraEscape(n.title || 'Notification')}</p>
+                <div onclick="${isCopyright ? `openCopyrightChatNotice('${_zynqraEscape(n.openChatWith || '')}', '${_zynqraEscape(n.message || '')}')` : ''}" class="p-3.5 rounded-2xl bg-[#161616] border ${isCopyright ? 'border-red-500/40 cursor-pointer' : 'border-white/10'} space-y-1">
+                    <p class="text-xs font-extrabold ${isCopyright ? 'text-red-300' : 'text-white'}">${_zynqraEscape(n.title || 'Notification')}</p>
                     <p class="text-xs text-gray-300">${_zynqraEscape(n.message || '')}</p>
                 </div>
             `;
