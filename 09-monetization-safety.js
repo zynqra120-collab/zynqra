@@ -20,6 +20,7 @@ const _zynqraNavStack = [];
 let _zynqraIsGoingBack = false;
 let _zynqraPayoutUnsub = null;
 let _zynqraNotifUnsub = null;
+let _zynqraMenuObserverStarted = false;
 
 function _zynqraSafeNum(val, fallback = 0) {
     const n = Number(val);
@@ -55,7 +56,7 @@ function _zynqraIsSafeUrl(url) {
 }
 
 // =========================================================================
-// PAGE CONTAINER ENSURER & NAVIGATION STACK (Fixes stuck pages & Back)
+// PAGE CONTAINER ENSURER & PRO NAVIGATION STACK
 // =========================================================================
 function _zynqraEnsurePageContainer(pageId) {
     const cleanId = String(pageId || '').replace(/^page-/, '');
@@ -72,6 +73,13 @@ function _zynqraEnsurePageContainer(pageId) {
         host.appendChild(el);
     }
     return el;
+}
+
+function _zynqraCurrentPageId() {
+    const active = Array.from(document.querySelectorAll('[id^="page-"]')).find(
+        el => !el.classList.contains('hidden') && el.style.display !== 'none'
+    );
+    return active ? active.id.replace(/^page-/, '') : 'home';
 }
 
 function _zynqraShowOnlyPage(pageId) {
@@ -108,13 +116,13 @@ function _zynqraShowOnlyPage(pageId) {
     const origSwitchPage = typeof window.switchPage === 'function' ? window.switchPage : null;
     window.switchPage = function (pageId, opts = {}) {
         const cleanId = String(pageId || 'home').replace(/^page-/, '');
-        const currentActive = Array.from(document.querySelectorAll('[id^="page-"]'))
-            .find(el => !el.classList.contains('hidden') && el.style.display !== 'none');
-        const currentId = currentActive ? currentActive.id.replace(/^page-/, '') : 'home';
+        const currentId = _zynqraCurrentPageId();
 
         if (!_zynqraIsGoingBack && !opts.replace && currentId && currentId !== cleanId) {
-            _zynqraNavStack.push(currentId);
-            if (_zynqraNavStack.length > 40) _zynqraNavStack.shift();
+            if (_zynqraNavStack[_zynqraNavStack.length - 1] !== currentId) {
+                _zynqraNavStack.push(currentId);
+                if (_zynqraNavStack.length > 40) _zynqraNavStack.shift();
+            }
             try {
                 history.pushState({ zynqraPage: cleanId }, '', `#${cleanId}`);
             } catch (_) {}
@@ -137,65 +145,83 @@ function _zynqraShowOnlyPage(pageId) {
     });
 })();
 
-window.zynqraGoBack = function (fallbackPage = 'profile') {
+window.zynqraGoBack = function (fallbackPage = 'home') {
     _zynqraIsGoingBack = true;
     try {
-        const prev = _zynqraNavStack.pop();
-        const target = prev || fallbackPage;
-        _zynqraShowOnlyPage(target);
+        while (_zynqraNavStack.length > 0) {
+            const candidate = _zynqraNavStack.pop();
+            if (candidate && candidate !== _zynqraCurrentPageId() && candidate !== 'settings-hub') {
+                _zynqraShowOnlyPage(candidate);
+                return;
+            }
+        }
+        _zynqraShowOnlyPage(fallbackPage);
     } finally {
         _zynqraIsGoingBack = false;
     }
 };
 
 // =========================================================================
-// HAMBURGER MENU SETTINGS AUTO-INJECTOR (Guaranteed visible)
+// SINGLETON HAMBURGER MENU SETTINGS INJECTOR (No duplicates inside pages)
 // =========================================================================
 function ensureHamburgerSettingsOption() {
     _zynqraEnsurePageContainer('settings-hub');
     _zynqraEnsurePageContainer('monetization');
     _zynqraEnsurePageContainer('analytics');
 
-    const containers = Array.from(document.querySelectorAll('nav, aside, div')).filter(el => {
+    // Remove any accidental duplicate injected buttons inside page sections
+    document.querySelectorAll('[id^="page-"] [data-zynqra-settings-btn="1"]').forEach(el => el.remove());
+
+    const menuRoots = Array.from(document.querySelectorAll('nav, aside, [role="dialog"]')).filter(el => {
+        if (el.closest('[id^="page-"]')) return false;
         const txt = el.textContent || '';
-        return (txt.includes('Monetization Hub') || txt.includes('Analytics')) && el.children.length <= 35;
+        return txt.includes('Monetization Hub') && txt.includes('Privacy & Terms');
     });
 
-    for (const container of containers) {
-        if (container.querySelector('[data-zynqra-settings-btn="1"]')) continue;
-        const anchor = Array.from(container.querySelectorAll('button, a, div')).find(el => {
-            const t = (el.textContent || '').trim();
-            return t.includes('Monetization Hub') || t.includes('Privacy & Terms');
-        });
+    const targetRoot = menuRoots[0];
+    if (!targetRoot) return;
+    if (targetRoot.querySelector('[data-zynqra-settings-btn="1"]')) return;
 
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.setAttribute('data-zynqra-settings-btn', '1');
-        btn.className = 'w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left text-sm font-bold text-white hover:bg-white/10 transition cursor-pointer';
-        btn.innerHTML = `<i class="fa-solid fa-gear text-cyan-400 w-4 text-center"></i><span>Settings</span>`;
-        btn.onclick = (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (typeof window.closeHamburgerMenu === 'function') {
-                try { window.closeHamburgerMenu(); } catch (_) {}
-            }
-            _zynqraSettingsTab = 'general';
-            window.switchPage('settings-hub');
-        };
+    const anchor = Array.from(targetRoot.querySelectorAll('button, a')).find(el =>
+        (el.textContent || '').trim().includes('Monetization Hub')
+    );
+    if (!anchor || !anchor.parentElement) return;
 
-        if (anchor && anchor.parentElement) {
-            anchor.parentElement.insertBefore(btn, anchor.nextSibling);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('data-zynqra-settings-btn', '1');
+    btn.className = 'w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left text-sm font-bold text-white hover:bg-white/10 transition cursor-pointer';
+    btn.innerHTML = `<i class="fa-solid fa-gear text-cyan-400 w-4 text-center"></i><span>Settings</span>`;
+    btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof window.closeHamburgerMenu === 'function') {
+            try { window.closeHamburgerMenu(); } catch (_) {}
         }
-    }
+        _zynqraSettingsTab = 'general';
+        window.switchPage('settings-hub');
+    };
+
+    anchor.parentElement.insertBefore(btn, anchor.nextSibling);
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function _zynqraInitMenuInjector() {
+    if (_zynqraMenuObserverStarted) return;
+    _zynqraMenuObserverStarted = true;
     ensureHamburgerSettingsOption();
-    setTimeout(ensureHamburgerSettingsOption, 800);
-    setTimeout(ensureHamburgerSettingsOption, 2200);
-    const obs = new MutationObserver(() => ensureHamburgerSettingsOption());
+    const obs = new MutationObserver(() => {
+        obs.disconnect();
+        ensureHamburgerSettingsOption();
+        obs.observe(document.body, { childList: true, subtree: true });
+    });
     obs.observe(document.body, { childList: true, subtree: true });
-});
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', _zynqraInitMenuInjector);
+} else {
+    _zynqraInitMenuInjector();
+}
 
 // =========================================================================
 // ANTI-BOT / ANTI-CHEAT CREATOR METRICS
