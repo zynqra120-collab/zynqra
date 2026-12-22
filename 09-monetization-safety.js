@@ -20,7 +20,7 @@ const _zynqraNavStack = [];
 let _zynqraIsGoingBack = false;
 let _zynqraPayoutUnsub = null;
 let _zynqraNotifUnsub = null;
-let _zynqraMenuObserverStarted = false;
+let _zynqraInjectTimer = null;
 
 function _zynqraSafeNum(val, fallback = 0) {
     const n = Number(val);
@@ -56,7 +56,7 @@ function _zynqraIsSafeUrl(url) {
 }
 
 // =========================================================================
-// PAGE CONTAINER ENSURER & PRO NAVIGATION STACK
+// PAGE CONTAINER ENSURER & NAVIGATION STACK (Clean Back & Solo Render)
 // =========================================================================
 function _zynqraEnsurePageContainer(pageId) {
     const cleanId = String(pageId || '').replace(/^page-/, '');
@@ -75,11 +75,17 @@ function _zynqraEnsurePageContainer(pageId) {
     return el;
 }
 
-function _zynqraCurrentPageId() {
-    const active = Array.from(document.querySelectorAll('[id^="page-"]')).find(
-        el => !el.classList.contains('hidden') && el.style.display !== 'none'
-    );
-    return active ? active.id.replace(/^page-/, '') : 'home';
+function _zynqraCleanupDuplicateInjectedButtons() {
+    // Remove any accidental Settings buttons injected inside page sections
+    document.querySelectorAll('[id^="page-"] [data-zynqra-settings-btn="1"]').forEach(el => el.remove());
+
+    // Keep only one Settings button per drawer/menu container
+    document.querySelectorAll('[data-zynqra-settings-btn="1"]').forEach(btn => {
+        const parent = btn.parentElement;
+        if (!parent) return;
+        const dupes = Array.from(parent.querySelectorAll('[data-zynqra-settings-btn="1"]'));
+        dupes.slice(1).forEach(d => d.remove());
+    });
 }
 
 function _zynqraShowOnlyPage(pageId) {
@@ -100,6 +106,8 @@ function _zynqraShowOnlyPage(pageId) {
         document.body.classList.remove('zynqra-messenger-active');
     }
 
+    _zynqraCleanupDuplicateInjectedButtons();
+
     if (cleanId === 'analytics') loadAnalytics();
     if (cleanId === 'monetization') initializeMonetizationHub();
     if (cleanId === 'settings-hub') renderSettingsAndSafetyHub();
@@ -116,13 +124,13 @@ function _zynqraShowOnlyPage(pageId) {
     const origSwitchPage = typeof window.switchPage === 'function' ? window.switchPage : null;
     window.switchPage = function (pageId, opts = {}) {
         const cleanId = String(pageId || 'home').replace(/^page-/, '');
-        const currentId = _zynqraCurrentPageId();
+        const currentActive = Array.from(document.querySelectorAll('[id^="page-"]'))
+            .find(el => !el.classList.contains('hidden') && el.style.display !== 'none');
+        const currentId = currentActive ? currentActive.id.replace(/^page-/, '') : 'home';
 
         if (!_zynqraIsGoingBack && !opts.replace && currentId && currentId !== cleanId) {
-            if (_zynqraNavStack[_zynqraNavStack.length - 1] !== currentId) {
-                _zynqraNavStack.push(currentId);
-                if (_zynqraNavStack.length > 40) _zynqraNavStack.shift();
-            }
+            _zynqraNavStack.push(currentId);
+            if (_zynqraNavStack.length > 40) _zynqraNavStack.shift();
             try {
                 history.pushState({ zynqraPage: cleanId }, '', `#${cleanId}`);
             } catch (_) {}
@@ -145,12 +153,15 @@ function _zynqraShowOnlyPage(pageId) {
     });
 })();
 
-window.zynqraGoBack = function (fallbackPage = 'home') {
+window.zynqraGoBack = function (fallbackPage = 'profile') {
     _zynqraIsGoingBack = true;
     try {
         while (_zynqraNavStack.length > 0) {
             const candidate = _zynqraNavStack.pop();
-            if (candidate && candidate !== _zynqraCurrentPageId() && candidate !== 'settings-hub') {
+            const currentActive = Array.from(document.querySelectorAll('[id^="page-"]'))
+                .find(el => !el.classList.contains('hidden') && el.style.display !== 'none');
+            const currentId = currentActive ? currentActive.id.replace(/^page-/, '') : '';
+            if (candidate && candidate !== currentId) {
                 _zynqraShowOnlyPage(candidate);
                 return;
             }
@@ -162,66 +173,65 @@ window.zynqraGoBack = function (fallbackPage = 'home') {
 };
 
 // =========================================================================
-// SINGLETON HAMBURGER MENU SETTINGS INJECTOR (No duplicates inside pages)
+// HAMBURGER MENU SETTINGS AUTO-INJECTOR (Strict Drawer-Only, Zero Dupes)
 // =========================================================================
 function ensureHamburgerSettingsOption() {
     _zynqraEnsurePageContainer('settings-hub');
     _zynqraEnsurePageContainer('monetization');
     _zynqraEnsurePageContainer('analytics');
+    _zynqraCleanupDuplicateInjectedButtons();
 
-    // Remove any accidental duplicate injected buttons inside page sections
-    document.querySelectorAll('[id^="page-"] [data-zynqra-settings-btn="1"]').forEach(el => el.remove());
-
-    const menuRoots = Array.from(document.querySelectorAll('nav, aside, [role="dialog"]')).filter(el => {
-        if (el.closest('[id^="page-"]')) return false;
-        const txt = el.textContent || '';
-        return txt.includes('Monetization Hub') && txt.includes('Privacy & Terms');
-    });
-
-    const targetRoot = menuRoots[0];
-    if (!targetRoot) return;
-    if (targetRoot.querySelector('[data-zynqra-settings-btn="1"]')) return;
-
-    const anchor = Array.from(targetRoot.querySelectorAll('button, a')).find(el =>
-        (el.textContent || '').trim().includes('Monetization Hub')
+    const drawerIds = ['hamburgerMenuDrawer', 'sideDrawer', 'mobileMenuDrawer', 'navDrawer'];
+    const drawers = new Set(
+        drawerIds.map(id => document.getElementById(id)).filter(Boolean)
     );
-    if (!anchor || !anchor.parentElement) return;
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('data-zynqra-settings-btn', '1');
-    btn.className = 'w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left text-sm font-bold text-white hover:bg-white/10 transition cursor-pointer';
-    btn.innerHTML = `<i class="fa-solid fa-gear text-cyan-400 w-4 text-center"></i><span>Settings</span>`;
-    btn.onclick = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof window.closeHamburgerMenu === 'function') {
-            try { window.closeHamburgerMenu(); } catch (_) {}
+    Array.from(document.querySelectorAll('aside, nav')).forEach(el => {
+        if (el.closest('[id^="page-"]')) return;
+        const txt = el.textContent || '';
+        if (txt.includes('Monetization Hub') && txt.includes('Privacy & Terms')) {
+            drawers.add(el);
         }
-        _zynqraSettingsTab = 'general';
-        window.switchPage('settings-hub');
-    };
-
-    anchor.parentElement.insertBefore(btn, anchor.nextSibling);
-}
-
-function _zynqraInitMenuInjector() {
-    if (_zynqraMenuObserverStarted) return;
-    _zynqraMenuObserverStarted = true;
-    ensureHamburgerSettingsOption();
-    const obs = new MutationObserver(() => {
-        obs.disconnect();
-        ensureHamburgerSettingsOption();
-        obs.observe(document.body, { childList: true, subtree: true });
     });
-    obs.observe(document.body, { childList: true, subtree: true });
+
+    drawers.forEach(container => {
+        if (container.querySelector('[data-zynqra-settings-btn="1"]')) return;
+        const items = Array.from(container.querySelectorAll('button, a, div[role="button"]'));
+        const anchor = items.find(el => {
+            const t = (el.textContent || '').trim();
+            return t === 'Monetization Hub' || t.includes('Monetization Hub');
+        });
+        if (!anchor || !anchor.parentElement) return;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-zynqra-settings-btn', '1');
+        btn.className = 'w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left text-sm font-bold text-white hover:bg-white/10 transition cursor-pointer';
+        btn.innerHTML = `<i class="fa-solid fa-gear text-cyan-400 w-4 text-center"></i><span>Settings</span>`;
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof window.closeHamburgerMenu === 'function') {
+                try { window.closeHamburgerMenu(); } catch (_) {}
+            }
+            _zynqraSettingsTab = 'general';
+            window.switchPage('settings-hub');
+        });
+
+        anchor.parentElement.insertBefore(btn, anchor.nextSibling);
+    });
 }
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', _zynqraInitMenuInjector);
-} else {
-    _zynqraInitMenuInjector();
+function _zynqraScheduleInject() {
+    if (_zynqraInjectTimer) clearTimeout(_zynqraInjectTimer);
+    _zynqraInjectTimer = setTimeout(ensureHamburgerSettingsOption, 120);
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    ensureHamburgerSettingsOption();
+    const obs = new MutationObserver(() => _zynqraScheduleInject());
+    obs.observe(document.body, { childList: true, subtree: true });
+});
 
 // =========================================================================
 // ANTI-BOT / ANTI-CHEAT CREATOR METRICS
@@ -355,8 +365,8 @@ function loadAnalytics() {
                     <p class="text-xs text-gray-400">Anti-bot verified retention, CTR, format mix & BDT revenue</p>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button type="button" onclick="exportZynqraAnalyticsCSV()" class="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-xs font-bold cursor-pointer">CSV</button>
-                    <button type="button" onclick="zynqraGoBack('profile')" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white text-xs font-bold cursor-pointer">← Back</button>
+                    <button type="button" data-action="csv" class="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-xs font-bold cursor-pointer">CSV</button>
+                    <button type="button" data-action="back" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer">← Back</button>
                 </div>
             </div>
 
@@ -403,7 +413,7 @@ function loadAnalytics() {
             <div class="bg-[#141820] border border-white/10 rounded-2xl p-4 space-y-3">
                 <div class="flex items-center justify-between">
                     <h3 class="text-white font-bold text-sm">Top Performing Content</h3>
-                    <button type="button" onclick="window.switchPage('monetization')" class="text-xs text-cyan-400 font-bold cursor-pointer">Open Monetization →</button>
+                    <button type="button" data-action="monetization" class="text-xs text-cyan-400 font-bold cursor-pointer">Open Monetization →</button>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-left">
@@ -424,6 +434,15 @@ function loadAnalytics() {
             </div>
         </div>
     `;
+
+    page.onclick = (e) => {
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const act = btn.getAttribute('data-action');
+        if (act === 'back') window.zynqraGoBack('profile');
+        if (act === 'csv') window.exportZynqraAnalyticsCSV();
+        if (act === 'monetization') window.switchPage('monetization');
+    };
 }
 
 window.exportZynqraAnalyticsCSV = function () {
@@ -485,7 +504,8 @@ function initializeMonetizationHub() {
                     </div>
                     <button
                         type="button"
-                        ${m.eligible ? 'onclick="goMonetizationStep(2)"' : 'disabled'}
+                        data-step="2"
+                        ${m.eligible ? '' : 'disabled'}
                         class="px-4 py-2 rounded-xl text-xs font-extrabold ${m.eligible
                             ? 'bg-emerald-400 hover:bg-emerald-300 text-black cursor-pointer'
                             : 'bg-white/10 text-gray-500 cursor-not-allowed'}">
@@ -521,8 +541,8 @@ function initializeMonetizationHub() {
                     <input id="monetTaxId" type="text" placeholder="e-TIN / Tax ID" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
                 </div>
                 <div class="flex items-center justify-between">
-                    <button type="button" onclick="goMonetizationStep(1)" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
-                    <button type="button" onclick="goMonetizationStep(3)" class="px-5 py-2 rounded-xl bg-cyan-400 text-black text-xs font-extrabold cursor-pointer">Next: Payout Setup →</button>
+                    <button type="button" data-step="1" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
+                    <button type="button" data-step="3" class="px-5 py-2 rounded-xl bg-cyan-400 text-black text-xs font-extrabold cursor-pointer">Next: Payout Setup →</button>
                 </div>
             </div>
         `;
@@ -540,8 +560,8 @@ function initializeMonetizationHub() {
                     <input id="payoutAmountInput" type="number" min="100" placeholder="Withdraw Amount (BDT)" class="px-3 py-2.5 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
                 </div>
                 <div class="flex items-center justify-between">
-                    <button type="button" onclick="goMonetizationStep(2)" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
-                    <button type="button" onclick="goMonetizationStep(4)" class="px-5 py-2 rounded-xl bg-emerald-400 text-black text-xs font-extrabold cursor-pointer">Next: Final Review →</button>
+                    <button type="button" data-step="2" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
+                    <button type="button" data-step="4" class="px-5 py-2 rounded-xl bg-emerald-400 text-black text-xs font-extrabold cursor-pointer">Next: Final Review →</button>
                 </div>
             </div>
         `;
@@ -551,9 +571,9 @@ function initializeMonetizationHub() {
                 <h3 class="text-white font-bold text-sm">Step 4 • Final Review & Submit</h3>
                 <p class="text-xs text-gray-300">Available BDT: <span class="text-emerald-400 font-bold">৳${m.availableBdt.toFixed(2)} BDT</span></p>
                 <div class="flex flex-wrap items-center gap-2.5">
-                    <button type="button" onclick="goMonetizationStep(3)" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
-                    <button type="button" onclick="submitMonetizationApplication()" class="px-5 py-2 rounded-xl bg-cyan-400 text-black text-xs font-extrabold cursor-pointer">Submit Application</button>
-                    <button type="button" onclick="requestMonetizationPayout()" class="px-5 py-2 rounded-xl bg-emerald-400 text-black text-xs font-extrabold cursor-pointer">Request Payout</button>
+                    <button type="button" data-step="3" class="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer">← Back</button>
+                    <button type="button" data-action="submit-app" class="px-5 py-2 rounded-xl bg-cyan-400 text-black text-xs font-extrabold cursor-pointer">Submit Application</button>
+                    <button type="button" data-action="request-payout" class="px-5 py-2 rounded-xl bg-emerald-400 text-black text-xs font-extrabold cursor-pointer">Request Payout</button>
                 </div>
             </div>
         `;
@@ -568,8 +588,8 @@ function initializeMonetizationHub() {
                 </div>
                 <div class="flex items-center gap-2">
                     ${statusBadge}
-                    <button type="button" onclick="_zynqraSettingsTab='general';window.switchPage('settings-hub');" class="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-xs font-bold cursor-pointer">Settings</button>
-                    <button type="button" onclick="zynqraGoBack('profile')" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white text-xs font-bold cursor-pointer">← Back</button>
+                    <button type="button" data-action="settings" class="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-xs font-bold cursor-pointer">Settings</button>
+                    <button type="button" data-action="back" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer">← Back</button>
                 </div>
             </div>
 
@@ -577,7 +597,7 @@ function initializeMonetizationHub() {
                 ${['1. Eligibility', '2. Verify', '3. Payout', '4. Review'].map((lbl, idx) => {
                     const stepNum = idx + 1;
                     const active = _zynqraMonetizationStep === stepNum;
-                    return `<button type="button" onclick="goMonetizationStep(${stepNum})" class="py-2 rounded-xl border ${active ? 'bg-cyan-400 text-black border-cyan-400' : 'bg-[#141820] text-gray-400 border-white/10'} cursor-pointer">${lbl}</button>`;
+                    return `<button type="button" data-step="${stepNum}" class="py-2 rounded-xl border ${active ? 'bg-cyan-400 text-black border-cyan-400' : 'bg-[#141820] text-gray-400 border-white/10'} cursor-pointer">${lbl}</button>`;
                 }).join('')}
             </div>
 
@@ -600,7 +620,7 @@ function initializeMonetizationHub() {
                         <h3 class="text-white font-bold text-sm">Admin Cash / Payout Status & Confirmation</h3>
                         <p class="text-xs text-gray-400">Confirm receipt when Admin sends cash payout.</p>
                     </div>
-                    ${_zynqraIsAdminUser() ? `<button type="button" onclick="adminSendCashPayout()" class="px-3.5 py-2 rounded-xl bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">Admin: Send Cash</button>` : ''}
+                    ${_zynqraIsAdminUser() ? `<button type="button" data-action="admin-cash" class="px-3.5 py-2 rounded-xl bg-emerald-400 text-black font-extrabold text-xs cursor-pointer">Admin: Send Cash</button>` : ''}
                 </div>
                 <div id="myPayoutStatusList" class="space-y-2 text-xs text-gray-300">Loading payout status...</div>
             </div>
@@ -608,6 +628,25 @@ function initializeMonetizationHub() {
             ${stepContent}
         </div>
     `;
+
+    page.onclick = (e) => {
+        const stepBtn = e.target.closest('[data-step]');
+        if (stepBtn && !stepBtn.disabled) {
+            window.goMonetizationStep(Number(stepBtn.getAttribute('data-step')));
+            return;
+        }
+        const actBtn = e.target.closest('[data-action]');
+        if (!actBtn) return;
+        const act = actBtn.getAttribute('data-action');
+        if (act === 'back') window.zynqraGoBack('profile');
+        if (act === 'settings') {
+            _zynqraSettingsTab = 'general';
+            window.switchPage('settings-hub');
+        }
+        if (act === 'admin-cash') window.adminSendCashPayout();
+        if (act === 'submit-app') window.submitMonetizationApplication();
+        if (act === 'request-payout') window.requestMonetizationPayout();
+    };
 
     subscribeMyPayoutStatus(m.authEmail);
 }
@@ -624,34 +663,32 @@ function subscribeMyPayoutStatus(email) {
         return;
     }
 
-    const renderSnap = (snap) => {
-        if (!snap || snap.empty) {
-            box.innerHTML = '<p class="text-gray-400">No cash payouts sent or requested yet.</p>';
-            return;
-        }
-        box.innerHTML = snap.docs.map(doc => {
-            const d = doc.data() || {};
-            const amt = _zynqraSafeNum(d.amountBdt, 0).toFixed(2);
-            const isSent = d.status === 'cash_sent' || d.status === 'approved';
-            const confirmed = Boolean(d.userConfirmedReceived);
-            return `
-                <div class="p-3 rounded-xl bg-black/50 border border-white/10 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                        <p class="text-white font-bold">৳${amt} BDT • ${_zynqraEscape(d.channel || 'cash')}</p>
-                        <p class="text-[11px] text-gray-400">${isSent ? (confirmed ? 'Received & Confirmed' : 'Admin sent cash — tap Confirm Received') : 'Pending review'}</p>
-                    </div>
-                    ${isSent && !confirmed
-                        ? `<button type="button" onclick="confirmCashPayoutReceived('${doc.id}', ${amt})" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black font-black text-[11px] cursor-pointer">Confirm Received</button>`
-                        : `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${confirmed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">${confirmed ? 'Confirmed' : _zynqraEscape(d.status || 'pending')}</span>`}
-                </div>
-            `;
-        }).join('');
-    };
-
     _zynqraPayoutUnsub = db.collection('payoutRequests')
         .where('ownerEmail', '==', email)
         .limit(15)
-        .onSnapshot(renderSnap, () => {
+        .onSnapshot(snap => {
+            if (!snap || snap.empty) {
+                box.innerHTML = '<p class="text-gray-400">No cash payouts sent or requested yet.</p>';
+                return;
+            }
+            box.innerHTML = snap.docs.map(doc => {
+                const d = doc.data() || {};
+                const amt = _zynqraSafeNum(d.amountBdt, 0).toFixed(2);
+                const isSent = d.status === 'cash_sent' || d.status === 'approved';
+                const confirmed = Boolean(d.userConfirmedReceived);
+                return `
+                    <div class="p-3 rounded-xl bg-black/50 border border-white/10 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p class="text-white font-bold">৳${amt} BDT • ${_zynqraEscape(d.channel || 'cash')}</p>
+                            <p class="text-[11px] text-gray-400">${isSent ? (confirmed ? 'Received & Confirmed' : 'Admin sent cash — tap Confirm Received') : 'Pending review'}</p>
+                        </div>
+                        ${isSent && !confirmed
+                            ? `<button type="button" onclick="confirmCashPayoutReceived('${doc.id}', ${amt})" class="px-3 py-1.5 rounded-lg bg-emerald-400 text-black font-black text-[11px] cursor-pointer">Confirm Received</button>`
+                            : `<span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${confirmed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">${confirmed ? 'Confirmed' : _zynqraEscape(d.status || 'pending')}</span>`}
+                    </div>
+                `;
+            }).join('');
+        }, () => {
             box.innerHTML = '<p class="text-gray-400">No cash payouts sent or requested yet.</p>';
         });
 }
@@ -756,8 +793,8 @@ function renderSettingsAndSafetyHub() {
                     <p class="text-xs text-gray-400">Restrict Strikes: ${m.restrictStrikes}/${ZYNQRA_MAX_RESTRICT_STRIKES} • Auto-Hide: ${ZYNQRA_AUTO_HIDE_REPORT_THRESHOLD} Reports</p>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button type="button" onclick="window.switchPage('monetization')" class="px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-bold cursor-pointer">Monetization</button>
-                    <button type="button" onclick="zynqraGoBack('home')" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white text-xs font-bold cursor-pointer">← Back</button>
+                    <button type="button" data-action="monetization" class="px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-bold cursor-pointer">Monetization</button>
+                    <button type="button" data-action="back" class="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer">← Back</button>
                 </div>
             </div>
 
@@ -767,7 +804,7 @@ function renderSettingsAndSafetyHub() {
                     ['copyright', 'Copyright Report'],
                     ['ads', 'Ad Campaign']
                 ].map(([key, label]) => `
-                    <button type="button" onclick="_zynqraSettingsTab='${key}';renderSettingsAndSafetyHub();" class="py-2.5 rounded-xl border cursor-pointer ${_zynqraSettingsTab === key ? 'bg-cyan-400 text-black border-cyan-400' : 'bg-[#141820] text-gray-300 border-white/10'}">${label}</button>
+                    <button type="button" data-tab="${key}" class="py-2.5 rounded-xl border cursor-pointer ${_zynqraSettingsTab === key ? 'bg-cyan-400 text-black border-cyan-400' : 'bg-[#141820] text-gray-300 border-white/10'}">${label}</button>
                 `).join('')}
             </div>
 
@@ -778,7 +815,7 @@ function renderSettingsAndSafetyHub() {
                             <p class="text-white font-bold text-sm">Incognito Mode</p>
                             <p class="text-gray-400 text-xs">Pause watch history & switch viewer mode</p>
                         </div>
-                        <button type="button" onclick="if(typeof toggleIncognitoViewerMode==='function')toggleIncognitoViewerMode();" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white font-bold cursor-pointer">
+                        <button type="button" data-action="incognito" class="px-3.5 py-1.5 rounded-full bg-white/10 text-white font-bold cursor-pointer">
                             ${typeof isIncognitoMode !== 'undefined' && isIncognitoMode ? 'Active' : 'Toggle'}
                         </button>
                     </div>
@@ -787,7 +824,7 @@ function renderSettingsAndSafetyHub() {
                             <p class="text-white font-bold text-sm">Ads SDK & Event Tracking</p>
                             <p class="text-gray-400 text-xs">SDK: ${adSdkEnabled ? 'Enabled' : 'Disabled'} • Events: ${eventTrackingEnabled ? 'Active' : 'Paused'}</p>
                         </div>
-                        <button type="button" onclick="toggleZynqraAdSdkSettings()" class="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-bold cursor-pointer">Toggle SDK</button>
+                        <button type="button" data-action="toggle-sdk" class="px-3.5 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-bold cursor-pointer">Toggle SDK</button>
                     </div>
                     <div class="flex items-center justify-between py-2">
                         <div>
@@ -815,7 +852,7 @@ function renderSettingsAndSafetyHub() {
                     </div>
                     <div class="flex flex-wrap gap-2">
                         <input id="cpReasonInput" type="text" placeholder="Short reason for copyright claim..." class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
-                        <button type="button" onclick="submitCopyrightStrike()" class="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs cursor-pointer">Send Copyright Claim</button>
+                        <button type="button" data-action="submit-copyright" class="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs cursor-pointer">Send Copyright Claim</button>
                     </div>
                     <div id="copyrightStrikesList" class="space-y-2 pt-2"></div>
                 </div>
@@ -852,7 +889,7 @@ function renderSettingsAndSafetyHub() {
                         <input id="adAmountBdtInput" type="number" min="50" placeholder="Paid Amount (BDT)" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
                         <input id="adTrxIdInput" type="text" placeholder="Transaction ID (TrxID)" class="px-3 py-2 rounded-xl bg-black/60 border border-white/15 text-xs text-white">
                     </div>
-                    <button type="button" onclick="submitPaidAdRequest()" class="px-5 py-2.5 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
+                    <button type="button" data-action="submit-ad" class="px-5 py-2.5 rounded-xl bg-cyan-400 text-black font-extrabold text-xs cursor-pointer">
                         Submit Ad & Payment Proof
                     </button>
                     <div id="myAdRequestsList" class="space-y-2 pt-2"></div>
@@ -860,6 +897,24 @@ function renderSettingsAndSafetyHub() {
             ` : ''}
         </div>
     `;
+
+    page.onclick = (e) => {
+        const tabBtn = e.target.closest('[data-tab]');
+        if (tabBtn) {
+            _zynqraSettingsTab = tabBtn.getAttribute('data-tab');
+            renderSettingsAndSafetyHub();
+            return;
+        }
+        const actBtn = e.target.closest('[data-action]');
+        if (!actBtn) return;
+        const act = actBtn.getAttribute('data-action');
+        if (act === 'back') window.zynqraGoBack('home');
+        if (act === 'monetization') window.switchPage('monetization');
+        if (act === 'incognito' && typeof window.toggleIncognitoViewerMode === 'function') window.toggleIncognitoViewerMode();
+        if (act === 'toggle-sdk') window.toggleZynqraAdSdkSettings();
+        if (act === 'submit-copyright') window.submitCopyrightStrike();
+        if (act === 'submit-ad') window.submitPaidAdRequest();
+    };
 
     if (m.authEmail) {
         loadMyAdRequests(m.authEmail);
