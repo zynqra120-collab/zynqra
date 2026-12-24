@@ -12,34 +12,16 @@ const NSFW_BLOCKED_TERMS = [
 ];
 
 let _zynqraActiveStudioAudio = null;
-let _zynqraCurrentStudioMode = 'video';
-let _zynqraPublishingGuard = false;
-const _zynqraAudioContexts = new Set();
-
-(function _zynqraTrackAudioContexts() {
-    if (window._zynqraAudioCtxHooked) return;
-    window._zynqraAudioCtxHooked = true;
-    const OrigCtx = window.AudioContext || window.webkitAudioContext;
-    if (!OrigCtx) return;
-    const WrappedCtx = function (...args) {
-        const ctx = new OrigCtx(...args);
-        _zynqraAudioContexts.add(ctx);
-        return ctx;
-    };
-    WrappedCtx.prototype = OrigCtx.prototype;
-    try {
-        window.AudioContext = WrappedCtx;
-        if (window.webkitAudioContext) window.webkitAudioContext = WrappedCtx;
-    } catch (_) {}
-})();
+let _zynqraStudioObserver = null;
+let _zynqraActiveMode = 'video';
+let _zynqraUploadInFlight = false;
 
 function stopAllStudioAudioPreviews() {
     try {
         if (_zynqraActiveStudioAudio) {
             _zynqraActiveStudioAudio.pause();
             _zynqraActiveStudioAudio.currentTime = 0;
-            try { URL.revokeObjectURL(_zynqraActiveStudioAudio.src); } catch (_) {}
-            _zynqraActiveStudioAudio.removeAttribute('src');
+            _zynqraActiveStudioAudio.src = '';
             _zynqraActiveStudioAudio = null;
         }
     } catch (_) {}
@@ -47,8 +29,8 @@ function stopAllStudioAudioPreviews() {
     document.querySelectorAll('audio').forEach((el) => {
         try {
             el.pause();
-            el.currentTime = 0;
             el.muted = true;
+            el.currentTime = 0;
             el.removeAttribute('src');
             el.load();
         } catch (_) {}
@@ -56,29 +38,45 @@ function stopAllStudioAudioPreviews() {
 
     document.querySelectorAll('video').forEach((vid) => {
         if (vid.id === 'agoraLocalPreviewVideo') return;
-        try {
-            vid.pause();
-            vid.muted = true;
-            vid.currentTime = 0;
-        } catch (_) {}
-    });
-
-    _zynqraAudioContexts.forEach((ctx) => {
-        try {
-            if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
-                ctx.suspend().catch(() => {});
-            }
-        } catch (_) {}
+        const inUpload = Boolean(vid.closest('#page-upload') || vid.closest('[data-upload-editor="1"]'));
+        if (inUpload || vid.dataset.zynqraUploadPreview === '1') {
+            try {
+                vid.pause();
+                vid.muted = true;
+                vid.currentTime = 0;
+            } catch (_) {}
+        }
     });
 }
 window.stopAllStudioAudioPreviews = stopAllStudioAudioPreviews;
 
 function _zynqraBindAudioPreviewStoppers() {
-    const scope = document.getElementById('page-upload') || document;
-    if (scope.dataset.zynqraAudioGuardBound) return;
-    scope.dataset.zynqraAudioGuardBound = '1';
+    if (window._zynqraStudioAudioGuardBound) return;
+    window._zynqraStudioAudioGuardBound = true;
 
-    scope.addEventListener('change', (e) => {
+    const killIfAudioOrUploadVideo = (el) => {
+        if (!el) return;
+        if (el.tagName === 'AUDIO') {
+            try {
+                el.pause();
+                el.muted = true;
+                el.currentTime = 0;
+                el.src = '';
+            } catch (_) {}
+        }
+    };
+
+    document.addEventListener('play', (e) => {
+        const target = e.target;
+        if (!target) return;
+        const uploadPage = document.getElementById('page-upload');
+        const isUploadActive = uploadPage && !uploadPage.classList.contains('hidden') && uploadPage.style.display !== 'none';
+        if (target.tagName === 'AUDIO' && (isUploadActive || target.dataset.zynqraStudioPreview === '1')) {
+            killIfAudioOrUploadVideo(target);
+        }
+    }, true);
+
+    document.addEventListener('change', (e) => {
         const target = e.target;
         if (!target || target.tagName !== 'INPUT' || target.type !== 'file') return;
         const accept = String(target.getAttribute('accept') || '').toLowerCase();
@@ -94,11 +92,12 @@ function _zynqraBindAudioPreviewStoppers() {
     }, true);
 
     document.addEventListener('click', (e) => {
-        const btn = e.target.closest('button, a, [data-studio-mode], [data-action="back"]');
+        const btn = e.target.closest('button, a, [data-studio-mode], [data-action="back"], [data-page]');
         if (!btn) return;
         const txt = (btn.textContent || '').toLowerCase();
         if (
             btn.hasAttribute('data-studio-mode') ||
+            btn.hasAttribute('data-page') ||
             txt.includes('cancel') ||
             txt.includes('back') ||
             txt.includes('clear') ||
@@ -154,7 +153,8 @@ function scanImageElementForNSFW(imgOrCanvasEl) {
             if (isSkinTone) skinPixels++;
         }
 
-        return (skinPixels / totalPixels) > 0.68;
+        const skinRatio = skinPixels / totalPixels;
+        return skinRatio > 0.68;
     } catch (e) {
         return false;
     }
@@ -174,7 +174,7 @@ function scanVideoFileForNSFW(file) {
             let idx = 0;
 
             const cleanup = () => {
-                try { URL.revokeObjectURL(url); } catch (_) {}
+                URL.revokeObjectURL(url);
                 video.remove();
             };
 
@@ -251,23 +251,8 @@ function _zynqraIsSafeMediaUrl(u) {
     }
 }
 
-function _zynqraSafeUrl(u, fallback = '') {
-    if (typeof window.safeUrl === 'function') return window.safeUrl(u, fallback);
-    return _zynqraIsSafeMediaUrl(u) ? String(u).trim() : fallback;
-}
-
-function _zynqraSanitize(str) {
-    if (typeof window.sanitizeHTML === 'function') return window.sanitizeHTML(str ?? '');
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
 // =========================================================================
-// AUTO-HIDE & ADMIN MODERATION BRIDGE (Firebase + Cloudflare Worker Hook)
+// AUTO-HIDE & INSTANT ADMIN ALERT BRIDGE (Firebase + Worker Hook)
 // =========================================================================
 async function _zynqraNotifyModerationEdge(payload) {
     const endpoint = window.ZYNQRA_MODERATION_WORKER || window.ZYNQRA_CLOUD_UPLOAD_WORKER;
@@ -321,12 +306,19 @@ async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, ext
             await db.collection('adminAlerts').add({
                 type: 'nsfw_porn_alert',
                 severity: 'high',
-                title: 'NSFW / Porn Content Auto-Hidden',
-                message: `${modPayload.ownerEmail || 'User'} tried to publish ${collectionName}: ${reason}`,
                 collectionName,
                 docId: modPayload.docId,
-                ownerEmail: modPayload.ownerEmail,
+                creatorEmail: modPayload.ownerEmail,
+                creatorName: modPayload.ownerName,
+                reason,
                 status: 'open',
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            await db.collection('notifications').add({
+                recipientEmail: 'sadhinahmed718@gmail.com',
+                type: 'admin_nsfw_alert',
+                title: 'NSFW / Porn Content Auto-Hidden',
+                message: `${modPayload.ownerName || modPayload.ownerEmail || 'Creator'} (${collectionName}): ${reason}`,
                 read: false,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
@@ -342,9 +334,8 @@ window.ZynqraModeration = {
         const adminUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || window.currentUser;
         await db.collection(collectionName).doc(docId).set({
             isHidden: false,
-            isFlagged: false,
             moderationStatus: 'approved_by_admin',
-            adminNote: _zynqraSanitize(adminNote),
+            adminNote: sanitizeHTML ? sanitizeHTML(adminNote) : adminNote,
             unhiddenBy: adminUser?.email || 'admin',
             unhiddenAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
@@ -355,95 +346,14 @@ window.ZynqraModeration = {
         if (!collectionName || !docId || typeof db === 'undefined') return false;
         await db.collection(collectionName).doc(docId).set({
             isHidden: true,
-            isFlagged: true,
             moderationStatus: 'hidden_by_admin',
             moderationReason: reason,
             hiddenAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
         if (typeof showToast === 'function') showToast('Content hidden by Admin.', 'success');
         return true;
-    },
-    async reportContent(videoId, reason = 'Policy violation') {
-        if (typeof window.reportZynqraVideo === 'function') {
-            return window.reportZynqraVideo(videoId, reason);
-        }
-        return false;
     }
 };
-
-// Anti-tamper 10-report auto-hide (idempotent per reporter + video)
-if (typeof window.reportZynqraVideo !== 'function') {
-    window.reportZynqraVideo = async function (videoId, reason = 'Policy violation') {
-        const cleanId = String(videoId || '').trim();
-        if (!cleanId || typeof db === 'undefined') return false;
-        const authEmail = String(
-            window.currentUser?.email || firebase.auth?.()?.currentUser?.email || ''
-        ).toLowerCase().trim();
-        if (!authEmail) {
-            if (typeof showToast === 'function') showToast('Please sign in to report.', 'error');
-            return false;
-        }
-
-        const cleanReason = _zynqraSanitize(reason || 'Policy violation').slice(0, 200);
-        const videoRef = db.collection('videos').doc(cleanId);
-        const reportDocId = authEmail.replace(/[^a-z0-9._-]/g, '_');
-        const reportRef = videoRef.collection('reports').doc(reportDocId);
-
-        let newCount = 0;
-        let shouldHide = false;
-        let ownerEmail = '';
-        let alreadyReported = false;
-
-        await db.runTransaction(async (tx) => {
-            const existingReport = await tx.get(reportRef);
-            const snap = await tx.get(videoRef);
-            const data = snap.exists ? (snap.data() || {}) : {};
-            ownerEmail = String(data.uploaderEmail || data.email || '').toLowerCase().trim();
-            const prevCount = Number(data.reportsCount || 0);
-
-            if (existingReport.exists) {
-                alreadyReported = true;
-                newCount = prevCount;
-                return;
-            }
-
-            newCount = prevCount + 1;
-            shouldHide = newCount >= 10;
-
-            tx.set(reportRef, {
-                reporterEmail: authEmail,
-                reason: cleanReason,
-                createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            });
-            tx.set(videoRef, {
-                reportsCount: newCount,
-                ...(shouldHide ? { isFlagged: true, isHidden: true, status: 'hidden_by_reports', moderationStatus: 'hidden_by_reports' } : {})
-            }, { merge: true });
-        });
-
-        if (alreadyReported) {
-            if (typeof showToast === 'function') showToast('You already reported this video.', 'info');
-            return true;
-        }
-
-        if (shouldHide) {
-            await db.collection('adminAlerts').add({
-                type: '10_reports_review',
-                videoId: cleanId,
-                creatorEmail: ownerEmail,
-                reportsCount: newCount,
-                reason: cleanReason,
-                status: 'open',
-                read: false,
-                createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            }).catch(() => {});
-            if (typeof showToast === 'function') showToast('Video reached 10 reports: auto-hidden & sent to Admin.', 'warning');
-        } else if (typeof showToast === 'function') {
-            showToast(`Report submitted (${newCount}/10).`, 'success');
-        }
-        return true;
-    };
-}
 
 function _zynqraFindStudioModeBar() {
     const uploadPage = document.getElementById('page-upload');
@@ -465,6 +375,32 @@ function _zynqraRemoveCourseTabIfPresent() {
     const uploadPage = document.getElementById('page-upload');
     if (!uploadPage) return;
     uploadPage.querySelectorAll('[data-studio-mode="course"]').forEach(el => el.remove());
+}
+
+function _zynqraSyncPostDirectButtons(mode) {
+    const uploadPage = document.getElementById('page-upload');
+    if (!uploadPage) return;
+    const isPost = mode === 'post';
+
+    uploadPage.querySelectorAll('button, [role="button"]').forEach((btn) => {
+        const raw = (btn.textContent || '').trim();
+        const low = raw.toLowerCase();
+        if (low.includes('next') && !btn.dataset.zynqraOrigLabel) {
+            btn.dataset.zynqraOrigLabel = raw;
+        }
+        if (isPost && (low.includes('next') || btn.dataset.zynqraPostDirect === '1')) {
+            btn.dataset.zynqraPostDirect = '1';
+            btn.textContent = 'Post';
+            btn.disabled = false;
+            btn.style.opacity = '1';
+            btn.style.backgroundColor = '#ffffff';
+            btn.style.color = '#000000';
+        } else if (!isPost && btn.dataset.zynqraPostDirect === '1') {
+            btn.textContent = btn.dataset.zynqraOrigLabel || 'Next →';
+            btn.dataset.zynqraPostDirect = '';
+            _zynqraSyncNextButtonState();
+        }
+    });
 }
 
 function _zynqraSetSingleActiveModeButton(mode) {
@@ -499,41 +435,28 @@ function _zynqraSetSingleActiveModeButton(mode) {
             btn.style.color = '#d1d5db';
         }
     });
+
+    _zynqraSyncPostDirectButtons(mode);
 }
 
-function _zynqraSyncDirectPostButtons() {
-    const isPostMode = _zynqraCurrentStudioMode === 'post';
-    const uploadPage = document.getElementById('page-upload') || document;
-    const candidates = Array.from(uploadPage.querySelectorAll('button'));
-
-    candidates.forEach((btn) => {
-        if (btn.id === 'publishCommunityPostBtn') return;
-        const txt = (btn.textContent || '').trim().toLowerCase();
-        const isNextBtn = txt.includes('next') || btn.dataset.zynqraDirectPost === '1';
-        if (!isNextBtn) return;
-
-        if (isPostMode) {
-            btn.dataset.zynqraDirectPost = '1';
-            btn.disabled = false;
-            btn.style.opacity = '1';
-            btn.style.backgroundColor = '#1877f2';
-            btn.style.color = '#ffffff';
-            btn.innerHTML = 'Post';
-        } else if (btn.dataset.zynqraDirectPost === '1') {
-            btn.innerHTML = 'Next →';
-            btn.style.backgroundColor = '';
-            btn.style.color = '';
-        }
+function _zynqraFindNextButton() {
+    const uploadPage = document.getElementById('page-upload');
+    if (!uploadPage) return null;
+    const btns = Array.from(uploadPage.querySelectorAll('button'));
+    return btns.find(b => {
+        const t = (b.textContent || '').toLowerCase();
+        return t.includes('next') || b.dataset.zynqraPostDirect === '1';
     });
 }
 
 function _zynqraSyncNextButtonState() {
-    _zynqraSyncDirectPostButtons();
-    if (_zynqraCurrentStudioMode === 'post') return;
-    const uploadPage = document.getElementById('page-upload');
-    if (!uploadPage) return;
-    const nextBtn = Array.from(uploadPage.querySelectorAll('button')).find(b => (b.textContent || '').toLowerCase().includes('next'));
+    const nextBtn = _zynqraFindNextButton();
     if (!nextBtn) return;
+    if (_zynqraActiveMode === 'post') {
+        nextBtn.disabled = false;
+        nextBtn.style.opacity = '1';
+        return;
+    }
     const vInput = document.getElementById('videoFileInput');
     const hasFile = Boolean(vInput && vInput.files && vInput.files.length > 0);
     if (hasFile) {
@@ -573,77 +496,69 @@ function _zynqraEnsureCourseTabAndNextHandler() {
         });
     }
 
-    if (!uploadPage.dataset.zynqraDirectWired) {
-        uploadPage.dataset.zynqraDirectWired = '1';
-        uploadPage.addEventListener('click', (e) => {
-            const btn = e.target.closest('button, label');
-            if (!btn) return;
-            const txt = (btn.textContent || '').trim().toLowerCase();
-
-            if (btn.dataset.zynqraDirectPost === '1' || (_zynqraCurrentStudioMode === 'post' && txt.includes('next'))) {
-                e.preventDefault();
-                e.stopPropagation();
-                stopAllStudioAudioPreviews();
+    const nextBtn = _zynqraFindNextButton();
+    if (nextBtn && !nextBtn.dataset.zynqraNextWired) {
+        nextBtn.dataset.zynqraNextWired = '1';
+        nextBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            stopAllStudioAudioPreviews();
+            if (_zynqraActiveMode === 'post') {
                 window.publishCommunityPost();
                 return;
             }
-
-            if (txt.includes('choose from gallery') || txt.includes('select a video')) {
-                const targetInput = _zynqraCurrentStudioMode === 'post'
-                    ? (document.getElementById('communityPostImageInput') || document.getElementById('videoFileInput'))
-                    : document.getElementById('videoFileInput');
-                if (targetInput) {
-                    e.preventDefault();
-                    targetInput.click();
-                }
-                return;
+            const form = document.getElementById('uploadForm');
+            if (form) {
+                form.classList.remove('hidden');
+                form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                const titleInput = document.getElementById('videoTitleInput');
+                if (titleInput) titleInput.focus();
             }
-
-            if (txt.includes('cover') && !txt.includes('publish')) {
-                const thumbInput = _zynqraCurrentStudioMode === 'live'
-                    ? (document.getElementById('liveThumbnailFileInput') || document.getElementById('thumbnailFileInput'))
-                    : document.getElementById('thumbnailFileInput');
-                if (thumbInput) {
-                    e.preventDefault();
-                    thumbInput.click();
-                }
-                return;
-            }
-
-            if (txt.includes('next') && _zynqraCurrentStudioMode !== 'post') {
-                e.preventDefault();
-                e.stopPropagation();
-                stopAllStudioAudioPreviews();
-                const form = document.getElementById('uploadForm');
-                if (form) {
-                    form.classList.remove('hidden');
-                    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    document.getElementById('videoTitleInput')?.focus();
-                }
-            }
-        }, true);
+        });
     }
 
     const vInput = document.getElementById('videoFileInput');
     if (vInput && !vInput.dataset.zynqraNextSync) {
         vInput.dataset.zynqraNextSync = '1';
         vInput.addEventListener('change', () => {
-            stopAllStudioAudioPreviews();
             _zynqraSyncNextButtonState();
             const form = document.getElementById('uploadForm');
-            if (form && vInput.files && vInput.files.length > 0 && _zynqraCurrentStudioMode !== 'post') {
+            if (form && vInput.files && vInput.files.length > 0) {
                 form.classList.remove('hidden');
             }
         });
     }
 
+    if (!uploadPage.dataset.zynqraCoverWired) {
+        uploadPage.dataset.zynqraCoverWired = '1';
+        uploadPage.addEventListener('click', (e) => {
+            const btn = e.target.closest('button, label');
+            if (!btn) return;
+            const txt = (btn.textContent || '').toLowerCase();
+            if (txt.includes('choose from gallery') || txt.includes('select a video')) {
+                const videoEl = document.getElementById('videoFileInput');
+                if (videoEl) {
+                    e.preventDefault();
+                    videoEl.click();
+                }
+            } else if (txt.includes('cover') && !txt.includes('publish')) {
+                const thumbInput = document.getElementById('thumbnailFileInput') || document.getElementById('liveThumbnailFileInput');
+                if (thumbInput) {
+                    e.preventDefault();
+                    thumbInput.click();
+                }
+            }
+        });
+    }
+
+    _zynqraSyncPostDirectButtons(_zynqraActiveMode);
     _zynqraSyncNextButtonState();
 }
 
 function renderStudioModeUI(mode) {
     stopAllStudioAudioPreviews();
     const safeMode = mode === 'course' ? 'video' : mode;
-    _zynqraCurrentStudioMode = safeMode;
+    _zynqraActiveMode = safeMode;
     _zynqraEnsureCourseTabAndNextHandler();
     _zynqraSetSingleActiveModeButton(safeMode);
 
@@ -700,7 +615,7 @@ function renderStudioModeUI(mode) {
 
                 <div id="agoraLivePlaceholder" class="text-center text-gray-400 text-xs py-2">
                     <i class="fa-solid fa-video mr-1.5 text-brand-cyan"></i>
-                    Stream starts hidden (Admin review required to unhide).
+                    Stream starts hidden for safety review & admin approval.
                 </div>
 
                 <div class="flex flex-wrap gap-3">
@@ -778,7 +693,7 @@ function renderStudioModeUI(mode) {
             <div class="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-lg overflow-hidden max-w-xl mx-auto">
                 <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2.5 min-w-0">
-                        <img src="${_zynqraSafeUrl(pub.avatar, 'https://picsum.photos/seed/user/100/100')}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0" alt="">
+                        <img src="${safeUrl(pub.avatar, 'https://picsum.photos/seed/user/100/100')}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0" alt="">
                         <div class="min-w-0">
                             <div class="text-sm font-bold text-slate-900 truncate">${pub.name}</div>
                             <select id="communityPostVisibilitySelect" class="mt-0.5 text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 rounded-md px-2 py-0.5 focus:outline-none">
@@ -828,8 +743,7 @@ function renderStudioModeUI(mode) {
     } else {
         studioContainer.innerHTML = '';
     }
-
-    _zynqraSyncDirectPostButtons();
+    _zynqraSyncPostDirectButtons(safeMode);
 }
 
 window.publishPrivateCourseFromStudio = async function () {
@@ -857,7 +771,7 @@ window.publishPrivateCourseFromStudio = async function () {
     }
     if (containsNSFWText(title) || containsNSFWText(description)) {
         await _zynqraRecordAutoHiddenContent('courses', null, 'NSFW text in course');
-        showToast('NSFW / Prohibited text blocked & auto-hidden!', 'error');
+        showToast('NSFW / Prohibited text blocked & Admin alerted!', 'error');
         return;
     }
 
@@ -884,12 +798,12 @@ window.publishPrivateCourseFromStudio = async function () {
             ownerEmail: String(publisher.email || activeAuthUser.email || '').toLowerCase().trim(),
             ownerName: publisher.name,
             channelId: publisher.channelId,
-            title: _zynqraSanitize(title),
-            description: _zynqraSanitize(description),
+            title: sanitizeHTML(title),
+            description: sanitizeHTML(description),
             price: Number.isFinite(price) ? price : 0,
             currency: 'BDT',
             visibility: 'private',
-            bannerUrl: _zynqraSafeUrl(bannerUrl, ''),
+            bannerUrl: safeUrl(bannerUrl, ''),
             inviteToken,
             lessons,
             isHidden: false,
@@ -904,21 +818,20 @@ window.publishPrivateCourseFromStudio = async function () {
         showToast('Private course published! Invite link copied for Messenger.', 'success');
         switchPage('profile');
     } catch (err) {
-        showToast('Failed to publish course: ' + _zynqraSanitize(err.message), 'error');
+        showToast('Failed to publish course: ' + sanitizeHTML(err.message), 'error');
     }
 };
 
 window.publishCommunityPost = async function () {
     stopAllStudioAudioPreviews();
-    if (_zynqraPublishingGuard) return;
+    if (_zynqraUploadInFlight) return;
     const activeAuthUser = firebase.auth().currentUser || currentUser;
     if (!activeAuthUser) {
         showToast('Please sign in first!', 'error');
         return;
     }
-
-    const textEl = document.getElementById('communityPostTextInput') || document.getElementById('postCaptionInput');
-    const imgEl = document.getElementById('communityPostImageInput') || document.getElementById('videoFileInput');
+    const textEl = document.getElementById('communityPostTextInput');
+    const imgEl = document.getElementById('communityPostImageInput');
     const visEl = document.getElementById('communityPostVisibilitySelect');
     const postText = (textEl?.value || '').trim();
     const imgFile = imgEl?.files?.[0] || null;
@@ -930,12 +843,11 @@ window.publishCommunityPost = async function () {
         return;
     }
 
-    _zynqraPublishingGuard = true;
-    try {
-        let flaggedNSFW = containsNSFWText(postText);
-        let nsfwReason = flaggedNSFW ? 'NSFW post text' : '';
-        let imageUrl = '';
+    _zynqraUploadInFlight = true;
+    let flaggedNSFW = containsNSFWText(postText);
+    let imageUrl = '';
 
+    try {
         if (imgFile) {
             if (imgFile.size > 10 * 1024 * 1024) {
                 showToast('Image must be under 10MB!', 'error');
@@ -947,7 +859,6 @@ window.publishCommunityPost = async function () {
                 tempImg.onload = () => {
                     if (scanImageElementForNSFW(tempImg)) {
                         flaggedNSFW = true;
-                        nsfwReason = nsfwReason || 'NSFW post image';
                     }
                     URL.revokeObjectURL(tempObjUrl);
                     resolve();
@@ -965,8 +876,8 @@ window.publishCommunityPost = async function () {
 
         const publisher = getActivePublisherIdentity(activeAuthUser);
         const postPayload = {
-            content: _zynqraSanitize(postText),
-            imageUrl: _zynqraSafeUrl(imageUrl, ''),
+            content: sanitizeHTML(postText),
+            imageUrl: safeUrl(imageUrl, ''),
             layoutStyle: 'photo_card',
             visibility,
             followersOnly,
@@ -985,8 +896,8 @@ window.publishCommunityPost = async function () {
 
         const docRef = await db.collection('posts').add(postPayload);
         if (flaggedNSFW) {
-            await _zynqraRecordAutoHiddenContent('posts', docRef.id, nsfwReason || 'NSFW post');
-            showToast('Post auto-hidden & Admin notified.', 'error');
+            await _zynqraRecordAutoHiddenContent('posts', docRef.id, 'NSFW post text or image');
+            showToast('Post auto-hidden & Admin alerted!', 'error');
             return;
         }
 
@@ -1004,9 +915,9 @@ window.publishCommunityPost = async function () {
         showToast(followersOnly ? 'Followers-only photo post published!' : 'Public photo post published!');
         switchPage('home');
     } catch (err) {
-        showToast('Failed to publish post: ' + _zynqraSanitize(err.message), 'error');
+        showToast('Failed to publish post: ' + sanitizeHTML(err.message), 'error');
     } finally {
-        _zynqraPublishingGuard = false;
+        _zynqraUploadInFlight = false;
     }
 };
 
@@ -1032,7 +943,7 @@ async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
     const contentType = file.type || 'application/octet-stream';
     const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/');
 
-    // 1. Primary: Cloudinary (unsigned Zynqra_unsigned)
+    // 1. Primary: Cloudinary (hv2n1zrw / Zynqra_unsigned)
     if (isMedia && typeof window.uploadToCloudinary === 'function' && window.ZYNQRA_CLOUDINARY?.cloudName) {
         try {
             const res = await window.uploadToCloudinary(file, (pct) => {
@@ -1117,7 +1028,9 @@ async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
                 const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
                 if (onProgress) onProgress(Math.round(progress));
             },
-            (error) => reject(error),
+            (error) => {
+                reject(error);
+            },
             async () => {
                 try {
                     const downloadURL = await uploadTask.snapshot.ref.getDownloadURL();
@@ -1138,7 +1051,7 @@ function setupUploadForm() {
     uploadForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         stopAllStudioAudioPreviews();
-        if (_zynqraPublishingGuard || !checkRateLimit(800)) return;
+        if (_zynqraUploadInFlight || !checkRateLimit(800)) return;
 
         const activeAuthUser = firebase.auth().currentUser || currentUser;
         if (!activeAuthUser) {
@@ -1166,12 +1079,49 @@ function setupUploadForm() {
             showToast('Please select a video file!', 'error');
             return;
         }
-        if (videoFile.size > 500 * 1024 * 1024) {
+
+        const maxVideoSize = 500 * 1024 * 1024;
+        if (videoFile.size > maxVideoSize) {
             showToast('Video file size must be under 500MB!', 'error');
             return;
         }
 
-        _zynqraPublishingGuard = true;
+        _zynqraUploadInFlight = true;
+        showToast('Scanning media safety & uploading...');
+        let flaggedNSFW = containsNSFWText(rawTitle);
+        let nsfwReason = flaggedNSFW ? 'NSFW title' : '';
+
+        const isVideoNSFW = await scanVideoFileForNSFW(videoFile);
+        if (isVideoNSFW) {
+            flaggedNSFW = true;
+            nsfwReason = nsfwReason || 'NSFW video frame';
+        }
+
+        if (thumbnailFile) {
+            if (thumbnailFile.size > 10 * 1024 * 1024) {
+                showToast('Thumbnail image must be under 10MB!', 'error');
+                _zynqraUploadInFlight = false;
+                return;
+            }
+            const imgEl = new Image();
+            const tmpUrl = URL.createObjectURL(thumbnailFile);
+            await new Promise((resolve) => {
+                imgEl.onload = () => {
+                    if (scanImageElementForNSFW(imgEl)) {
+                        flaggedNSFW = true;
+                        nsfwReason = nsfwReason || 'NSFW thumbnail';
+                    }
+                    URL.revokeObjectURL(tmpUrl);
+                    resolve();
+                };
+                imgEl.onerror = () => {
+                    URL.revokeObjectURL(tmpUrl);
+                    resolve();
+                };
+                imgEl.src = tmpUrl;
+            });
+        }
+
         const submitBtn = uploadForm.querySelector('button[type="submit"]');
         const progressWrapper = document.getElementById('uploadProgressWrapper');
         const progressBar = document.getElementById('uploadProgressBar');
@@ -1181,41 +1131,8 @@ function setupUploadForm() {
         if (progressWrapper) progressWrapper.classList.remove('hidden');
 
         try {
-            showToast('Scanning media safety & uploading...');
-            let flaggedNSFW = containsNSFWText(rawTitle);
-            let nsfwReason = flaggedNSFW ? 'NSFW title' : '';
-
-            if (await scanVideoFileForNSFW(videoFile)) {
-                flaggedNSFW = true;
-                nsfwReason = nsfwReason || 'NSFW video frame';
-            }
-
-            if (thumbnailFile) {
-                if (thumbnailFile.size > 10 * 1024 * 1024) {
-                    showToast('Thumbnail image must be under 10MB!', 'error');
-                    return;
-                }
-                const imgEl = new Image();
-                const tmpUrl = URL.createObjectURL(thumbnailFile);
-                await new Promise((resolve) => {
-                    imgEl.onload = () => {
-                        if (scanImageElementForNSFW(imgEl)) {
-                            flaggedNSFW = true;
-                            nsfwReason = nsfwReason || 'NSFW thumbnail';
-                        }
-                        URL.revokeObjectURL(tmpUrl);
-                        resolve();
-                    };
-                    imgEl.onerror = () => {
-                        URL.revokeObjectURL(tmpUrl);
-                        resolve();
-                    };
-                    imgEl.src = tmpUrl;
-                });
-            }
-
             const activeModeBtn = document.querySelector('[data-studio-mode].active');
-            const selectedMode = activeModeBtn?.getAttribute('data-studio-mode') || _zynqraCurrentStudioMode || 'video';
+            const selectedMode = activeModeBtn?.getAttribute('data-studio-mode') || _zynqraActiveMode || 'video';
 
             const videoUrl = await uploadFileToStorage(videoFile, 'videos', (pct) => {
                 if (progressBar) progressBar.style.width = `${pct}%`;
@@ -1235,16 +1152,16 @@ function setupUploadForm() {
             }
 
             const publisher = getActivePublisherIdentity(activeAuthUser);
-            const cleanTitle = _zynqraSanitize(rawTitle);
+            const cleanTitle = sanitizeHTML(rawTitle);
             const cleanCategory = getSafeVideoCategory(rawCategory);
             const isShortFlag = selectedMode === 'short';
 
             const videoDoc = {
                 title: cleanTitle,
                 category: cleanCategory,
-                videoUrl: _zynqraSafeUrl(videoUrl, ''),
-                soundUrl: _zynqraSafeUrl(soundUrl, ''),
-                thumbnailUrl: _zynqraSafeUrl(thumbnailUrl, `https://picsum.photos/seed/${Date.now()}/640/360`),
+                videoUrl: safeUrl(videoUrl, ''),
+                soundUrl: safeUrl(soundUrl, ''),
+                thumbnailUrl: safeUrl(thumbnailUrl, `https://picsum.photos/seed/${Date.now()}/640/360`),
                 uploaderEmail: publisher.email,
                 uploaderName: publisher.name,
                 uploaderHandle: publisher.handle,
@@ -1277,17 +1194,21 @@ function setupUploadForm() {
                     title: cleanTitle,
                     isShort: isShortFlag
                 });
-                showToast('Upload auto-hidden & Admin notified.', 'error');
+                showToast('Upload auto-hidden & Admin alerted!', 'error');
                 return;
             }
 
             showToast(isShortFlag ? 'Short published successfully!' : 'Video published successfully!');
-            switchPage(isShortFlag ? 'shorts' : 'home');
+            if (isShortFlag) {
+                switchPage('shorts');
+            } else {
+                switchPage('home');
+            }
         } catch (err) {
-            showToast('Upload failed: ' + _zynqraSanitize(err.message), 'error');
+            showToast('Upload failed: ' + sanitizeHTML(err.message), 'error');
         } finally {
             stopAllStudioAudioPreviews();
-            _zynqraPublishingGuard = false;
+            _zynqraUploadInFlight = false;
             if (submitBtn) submitBtn.disabled = false;
         }
     });
@@ -1353,19 +1274,31 @@ function setupAgoraLiveEngine() {
                 if (placeholderEl) placeholderEl.classList.add('hidden');
 
                 let thumbnailUrl = '';
-                const thumbFile = document.getElementById('liveThumbnailFileInput')?.files?.[0] || document.getElementById('thumbnailFileInput')?.files?.[0] || null;
+                const thumbFile = document.getElementById('liveThumbnailFileInput')?.files?.[0] || null;
                 const thumbUrlInput = (document.getElementById('liveThumbnailUrlInput')?.value || '').trim();
+                let flaggedThumb = false;
                 if (thumbFile) {
+                    const tmpImg = new Image();
+                    const tmpUrl = URL.createObjectURL(thumbFile);
+                    await new Promise((resolve) => {
+                        tmpImg.onload = () => {
+                            flaggedThumb = scanImageElementForNSFW(tmpImg);
+                            URL.revokeObjectURL(tmpUrl);
+                            resolve();
+                        };
+                        tmpImg.onerror = () => { URL.revokeObjectURL(tmpUrl); resolve(); };
+                        tmpImg.src = tmpUrl;
+                    });
                     thumbnailUrl = await uploadFileToStorage(thumbFile, 'live_thumbnails');
                 } else if (thumbUrlInput) {
-                    thumbnailUrl = _zynqraSafeUrl(thumbUrlInput, '');
+                    thumbnailUrl = safeUrl(thumbUrlInput, '');
                 }
 
                 const publisher = getActivePublisherIdentity(activeAuthUser);
                 const liveDocRef = await db.collection('liveStreams').add({
-                    title: _zynqraSanitize(liveTitle),
+                    title: sanitizeHTML(liveTitle),
                     aspectRatio,
-                    thumbnailUrl: _zynqraSafeUrl(thumbnailUrl, ''),
+                    thumbnailUrl: safeUrl(thumbnailUrl, ''),
                     hostEmail: publisher.email,
                     hostName: publisher.name,
                     hostAvatar: publisher.avatar,
@@ -1375,8 +1308,8 @@ function setupAgoraLiveEngine() {
                     commentsCount: 0,
                     isLive: true,
                     isHidden: true,
-                    moderationStatus: flaggedTitle ? 'flagged_auto_hidden' : 'live_hidden_auto',
-                    hiddenBy: flaggedTitle ? 'system_nsfw' : 'auto_live_guard',
+                    moderationStatus: (flaggedTitle || flaggedThumb) ? 'flagged_auto_hidden' : 'hidden_on_stream',
+                    hiddenBy: (flaggedTitle || flaggedThumb) ? 'system_nsfw' : 'live_auto_hide',
                     startedAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
                 activeLiveDocId = liveDocRef.id;
@@ -1390,8 +1323,8 @@ function setupAgoraLiveEngine() {
                     joinedAt: firebase.firestore.FieldValue.serverTimestamp()
                 }, { merge: true }).catch(() => {});
 
-                if (flaggedTitle) {
-                    await _zynqraRecordAutoHiddenContent('liveStreams', activeLiveDocId, 'NSFW live title');
+                if (flaggedTitle || flaggedThumb) {
+                    await _zynqraRecordAutoHiddenContent('liveStreams', activeLiveDocId, flaggedThumb ? 'NSFW live thumbnail' : 'NSFW live title');
                 }
 
                 document.getElementById('startAgoraLiveBtn')?.classList.add('hidden');
@@ -1407,9 +1340,9 @@ function setupAgoraLiveEngine() {
                         snap.forEach(doc => {
                             const v = doc.data() || {};
                             const avatarHtml = v.avatar
-                                ? `<img src="${_zynqraSafeUrl(v.avatar, '')}" class="w-6 h-6 rounded-full object-cover">`
+                                ? `<img src="${safeUrl(v.avatar, '')}" class="w-6 h-6 rounded-full object-cover">`
                                 : `<div class="w-6 h-6 rounded-full bg-brand-cyan/20 text-brand-cyan flex items-center justify-center text-[10px] font-bold">${(v.name || 'U')[0]}</div>`;
-                            items.push(`<div class="flex items-center gap-2">${avatarHtml}<span class="truncate">${_zynqraSanitize(v.name || 'Viewer')}</span></div>`);
+                            items.push(`<div class="flex items-center gap-2">${avatarHtml}<span class="truncate">${sanitizeHTML(v.name || 'Viewer')}</span></div>`);
                         });
                         listEl.innerHTML = items.join('') || '<div class="text-gray-500">No viewers yet</div>';
                     }
@@ -1427,7 +1360,7 @@ function setupAgoraLiveEngine() {
                     const rows = [];
                     snap.forEach(doc => {
                         const c = doc.data() || {};
-                        rows.push(`<div class="bg-dark-800/80 rounded-lg px-2.5 py-1.5"><span class="font-bold text-brand-cyan">${_zynqraSanitize(c.authorName || 'User')}:</span> <span>${_zynqraSanitize(c.text || '')}</span></div>`);
+                        rows.push(`<div class="bg-dark-800/80 rounded-lg px-2.5 py-1.5"><span class="font-bold text-brand-cyan">${sanitizeHTML(c.authorName || 'User')}:</span> <span>${sanitizeHTML(c.text || '')}</span></div>`);
                     });
                     feedEl.innerHTML = rows.join('') || '<div class="text-gray-500">No live comments yet</div>';
                 }, () => {});
@@ -1442,9 +1375,9 @@ function setupAgoraLiveEngine() {
                     if (timerEl) timerEl.textContent = `${hrs}:${mins}:${secs}`;
                 }, 1000);
 
-                showToast('Live started in auto-hidden mode. Admin can unhide.', 'warning');
+                showToast('Live started (hidden for safety review)!');
             } catch (err) {
-                showToast('Could not access camera/microphone: ' + _zynqraSanitize(err.message), 'error');
+                showToast('Could not access camera/microphone: ' + sanitizeHTML(err.message), 'error');
             }
         },
         sendLike: async function () {
@@ -1466,14 +1399,13 @@ function setupAgoraLiveEngine() {
             const publisher = activeAuthUser ? getActivePublisherIdentity(activeAuthUser) : { name: 'Viewer' };
             await db.collection('liveStreams').doc(activeLiveDocId).collection('comments').add({
                 authorName: publisher.name,
-                text: _zynqraSanitize(text),
+                text: sanitizeHTML(text),
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             }).catch(() => {});
             if (input) input.value = '';
         },
         stopBroadcast: async function () {
             cleanupLiveListeners();
-            stopAllStudioAudioPreviews();
             if (broadcastTimerInterval) {
                 clearInterval(broadcastTimerInterval);
                 broadcastTimerInterval = null;
@@ -1506,8 +1438,22 @@ function setupAgoraLiveEngine() {
     window.ZynqraLiveEngine = engine;
 }
 
+function _zynqraStartStudioObserver() {
+    if (_zynqraStudioObserver || !document.body) return;
+    _zynqraStudioObserver = new MutationObserver(() => {
+        const uploadPage = document.getElementById('page-upload');
+        if (!uploadPage) return;
+        const isVisible = !uploadPage.classList.contains('hidden') && uploadPage.style.display !== 'none';
+        if (isVisible) {
+            _zynqraSyncPostDirectButtons(_zynqraActiveMode);
+            _zynqraSyncNextButtonState();
+        }
+    });
+    _zynqraStudioObserver.observe(document.body, { childList: true, subtree: true });
+}
+
 // =========================================================================
-// AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + NO COURSE TAB + DIRECT POST)
+// AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + NO COURSE TAB + POST DIRECT)
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
     _zynqraBindAudioPreviewStoppers();
@@ -1516,6 +1462,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupStudioModeSwitcher();
     setupUploadForm();
     setupAgoraLiveEngine();
+    _zynqraStartStudioObserver();
 });
 
 if (typeof window.switchPage === 'function') {
@@ -1526,7 +1473,7 @@ if (typeof window.switchPage === 'function') {
         if (pageId === 'upload') {
             setTimeout(() => {
                 _zynqraEnsureCourseTabAndNextHandler();
-                _zynqraSyncDirectPostButtons();
+                _zynqraSyncPostDirectButtons(_zynqraActiveMode);
             }, 60);
         }
         return res;
