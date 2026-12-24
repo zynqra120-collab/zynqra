@@ -14,15 +14,13 @@ const NSFW_BLOCKED_TERMS = [
 let _zynqraActiveStudioAudio = null;
 const _zynqraUploadLocks = new Set();
 
-function _zynqraHasAudioConsent() {
-    const uploadPage = document.getElementById('page-upload') || document;
-    const modeBtn = uploadPage.querySelector('[data-studio-mode].active');
-    const mode = modeBtn?.getAttribute('data-studio-mode') || 'video';
-    const hasVideoSelected = Boolean(document.getElementById('videoFileInput')?.files?.length);
-    const hasSoundSelected = Boolean(
-        (document.getElementById('soundFileInput') || document.getElementById('audioFileInput'))?.files?.length
-    );
-    return (mode === 'video' || mode === 'short') && (hasVideoSelected || hasSoundSelected);
+function _zynqraIsAudioAllowedNow() {
+    const page = document.getElementById('page-upload');
+    if (!page || page.classList.contains('hidden')) return false;
+    const activeMode = document.querySelector('[data-studio-mode].active')?.getAttribute('data-studio-mode') || 'video';
+    if (activeMode !== 'video' && activeMode !== 'short') return false;
+    const soundInput = document.getElementById('soundFileInput') || document.getElementById('audioFileInput');
+    return Boolean(soundInput && soundInput.files && soundInput.files.length > 0);
 }
 
 function stopAllStudioAudioPreviews() {
@@ -70,7 +68,7 @@ function _zynqraBindAudioPreviewStoppers() {
         if (!isAudio || !file) return;
 
         stopAllStudioAudioPreviews();
-        if (!_zynqraHasAudioConsent()) return;
+        if (!_zynqraIsAudioAllowedNow()) return;
         const audioEl = new Audio(URL.createObjectURL(file));
         audioEl.dataset.zynqraStudioPreview = '1';
         audioEl.play().catch(() => {});
@@ -115,7 +113,7 @@ function scanImageElementForNSFW(imgOrCanvasEl) {
         const data = ctx.getImageData(0, 0, size, size).data;
 
         let skinPixels = 0;
-        let totalPixels = data.length / 4;
+        const totalPixels = data.length / 4;
 
         for (let i = 0; i < data.length; i += 4) {
             const r = data[i];
@@ -131,8 +129,7 @@ function scanImageElementForNSFW(imgOrCanvasEl) {
             if (isSkinTone) skinPixels++;
         }
 
-        const skinRatio = skinPixels / totalPixels;
-        return skinRatio > 0.68;
+        return (skinPixels / totalPixels) > 0.68;
     } catch (e) {
         return false;
     }
@@ -229,15 +226,9 @@ function _zynqraIsSafeMediaUrl(u) {
     }
 }
 
-function _zynqraAntiHackNonce(scope, userEmail) {
-    const stamp = Math.floor(Date.now() / 3000);
-    const raw = `${scope}|${userEmail}|${stamp}`;
-    let h = 2166136261;
-    for (let i = 0; i < raw.length; i++) {
-        h ^= raw.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-    }
-    return `${scope}_${(h >>> 0).toString(16)}`;
+function _zynqraAntiHackKey(scope, email) {
+    const slot = Math.floor(Date.now() / 2500);
+    return `${scope}:${String(email || '').toLowerCase()}:${slot}`;
 }
 
 // =========================================================================
@@ -296,7 +287,7 @@ async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, ext
             });
             await db.collection('adminAlerts').add({
                 type: 'nsfw_auto_hide',
-                severity: 'high',
+                severity: 'critical',
                 collectionName,
                 docId: modPayload.docId,
                 creatorEmail: publisher.email,
@@ -306,15 +297,6 @@ async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, ext
                 read: false,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
-            await db.collection('notifications').add({
-                recipientEmail: 'sadhinahmed718@gmail.com',
-                recipientRole: 'admin',
-                type: 'nsfw_alert',
-                title: 'NSFW / Porn Upload Blocked & Hidden',
-                message: `${publisher.name || publisher.email || 'User'} tried to upload ${collectionName}: ${reason}`,
-                read: false,
-                createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            }).catch(() => {});
         }
     } catch (_) {}
 
@@ -347,6 +329,60 @@ window.ZynqraModeration = {
         }, { merge: true });
         if (typeof showToast === 'function') showToast('Content hidden by Admin.', 'success');
         return true;
+    }
+};
+
+window.zynqraReportAndAutoHide = async function (collectionName, docId, reason = 'Policy violation') {
+    const cleanCol = ['videos', 'posts', 'liveStreams'].includes(collectionName) ? collectionName : 'videos';
+    const cleanId = String(docId || '').trim();
+    if (!cleanId || typeof db === 'undefined') return;
+    const reporter = String((firebase.auth?.()?.currentUser?.email || window.currentUser?.email || 'anonymous')).toLowerCase().trim();
+    const ref = db.collection(cleanCol).doc(cleanId);
+    const repKey = reporter.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+    let count = 1;
+    let shouldHide = false;
+    let ownerEmail = '';
+
+    await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const data = snap.exists ? (snap.data() || {}) : {};
+        ownerEmail = String(data.uploaderEmail || data.authorEmail || data.hostEmail || '').toLowerCase().trim();
+        const repRef = ref.collection('reports').doc(repKey);
+        const repSnap = await tx.get(repRef);
+        if (repSnap.exists) {
+            count = Number(data.reportsCount || 0);
+            shouldHide = count >= 10;
+            return;
+        }
+        count = Number(data.reportsCount || 0) + 1;
+        shouldHide = count >= 10;
+        tx.set(repRef, {
+            reporterEmail: reporter,
+            reason: sanitizeHTML(reason).slice(0, 200),
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        tx.set(ref, {
+            reportsCount: count,
+            ...(shouldHide ? { isHidden: true, isFlagged: true, status: 'hidden_by_reports', moderationStatus: 'hidden_by_reports' } : {})
+        }, { merge: true });
+    });
+
+    if (shouldHide) {
+        await db.collection('adminAlerts').add({
+            type: '10_reports_auto_hide',
+            collectionName: cleanCol,
+            docId: cleanId,
+            creatorEmail: ownerEmail,
+            reportsCount: count,
+            reason: sanitizeHTML(reason),
+            status: 'open',
+            read: false,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        }).catch(() => {});
+        if (typeof showToast === 'function') showToast('10 reports reached: auto-hidden & Admin notified.', 'error');
+    } else if (typeof showToast === 'function') {
+        showToast(`Report submitted (${count}/10).`, 'success');
     }
 };
 
@@ -410,36 +446,32 @@ function _zynqraFindNextButton() {
     const uploadPage = document.getElementById('page-upload');
     if (!uploadPage) return null;
     const btns = Array.from(uploadPage.querySelectorAll('button'));
-    return btns.find(b => (b.textContent || '').toLowerCase().includes('next') || (b.textContent || '').toLowerCase().includes('direct post'));
+    return btns.find(b => {
+        const t = (b.textContent || '').toLowerCase();
+        return t.includes('next') || t.includes('direct post');
+    });
 }
 
-function _zynqraSyncModeActionButtons(mode) {
-    const uploadPage = document.getElementById('page-upload');
-    if (!uploadPage) return;
+function _zynqraSyncNextButtonState(modeOverride) {
     const nextBtn = _zynqraFindNextButton();
-    if (nextBtn) {
-        if (mode === 'post') {
-            nextBtn.textContent = 'Direct Post';
-            nextBtn.dataset.zynqraDirectPost = '1';
-        } else {
-            nextBtn.textContent = 'Next →';
-            delete nextBtn.dataset.zynqraDirectPost;
-        }
+    if (!nextBtn) return;
+    const mode = modeOverride || document.querySelector('[data-studio-mode].active')?.getAttribute('data-studio-mode') || 'video';
+    if (mode === 'post') {
+        nextBtn.textContent = 'Direct Post';
+        nextBtn.dataset.zynqraDirectPost = '1';
+    } else {
+        nextBtn.textContent = 'Next →';
+        delete nextBtn.dataset.zynqraDirectPost;
     }
+
     const vInput = document.getElementById('videoFileInput');
     const hasFile = Boolean(vInput && vInput.files && vInput.files.length > 0);
-    if (nextBtn && hasFile) {
+    if (hasFile || mode === 'post') {
         nextBtn.disabled = false;
         nextBtn.style.backgroundColor = '#00f2fe';
         nextBtn.style.color = '#090d16';
         nextBtn.style.opacity = '1';
     }
-}
-
-function _zynqraSyncNextButtonState() {
-    const activeBtn = document.querySelector('[data-studio-mode].active');
-    const mode = activeBtn?.getAttribute('data-studio-mode') || 'video';
-    _zynqraSyncModeActionButtons(mode);
 }
 
 function _zynqraEnsureCourseTabAndNextHandler() {
@@ -534,7 +566,7 @@ function renderStudioModeUI(mode) {
     const safeMode = mode === 'course' ? 'video' : mode;
     _zynqraEnsureCourseTabAndNextHandler();
     _zynqraSetSingleActiveModeButton(safeMode);
-    _zynqraSyncModeActionButtons(safeMode);
+    _zynqraSyncNextButtonState(safeMode);
 
     const studioContainer = document.getElementById('studioDynamicModeArea');
     if (!studioContainer) return;
@@ -575,7 +607,7 @@ function renderStudioModeUI(mode) {
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2.5 rounded-xl cursor-pointer hover:border-brand-cyan/50">
                         <i class="fa-regular fa-image text-brand-cyan"></i>
-                        <span id="liveThumbnailFileLabel">Add Live Thumbnail</span>
+                        <span id="liveThumbnailFileLabel">Live Thumbnail Cover</span>
                         <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
                     </label>
                     <input id="liveThumbnailUrlInput" type="url" placeholder="Or paste Live Thumbnail URL..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-cyan">
@@ -802,7 +834,7 @@ window.publishCommunityPost = async function () {
         showToast('Please sign in first!', 'error');
         return;
     }
-    const lockKey = _zynqraAntiHackNonce('post', activeAuthUser.email || '');
+    const lockKey = _zynqraAntiHackKey('post', activeAuthUser.email || '');
     if (_zynqraUploadLocks.has(lockKey)) return;
     _zynqraUploadLocks.add(lockKey);
 
@@ -832,9 +864,7 @@ window.publishCommunityPost = async function () {
             const tempObjUrl = URL.createObjectURL(imgFile);
             await new Promise((resolve) => {
                 tempImg.onload = () => {
-                    if (scanImageElementForNSFW(tempImg)) {
-                        flaggedNSFW = true;
-                    }
+                    if (scanImageElementForNSFW(tempImg)) flaggedNSFW = true;
                     URL.revokeObjectURL(tempObjUrl);
                     resolve();
                 };
@@ -894,7 +924,7 @@ window.publishCommunityPost = async function () {
     } catch (err) {
         showToast('Failed to publish post: ' + sanitizeHTML(err.message), 'error');
     } finally {
-        setTimeout(() => _zynqraUploadLocks.delete(lockKey), 3000);
+        setTimeout(() => _zynqraUploadLocks.delete(lockKey), 2500);
     }
 };
 
@@ -914,100 +944,31 @@ function setupStudioModeSwitcher() {
     }
 }
 
-/* === [CLOUDINARY_ONLY_START] (Videos & Images only; remove this block to revert) === */
-async function _zynqraUploadMediaToCloudinaryOnly(file, folder = 'videos', onProgress = null) {
-    const contentType = String(file?.type || '').toLowerCase();
-    const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/');
-    if (!isMedia) return null;
-    if (typeof window.uploadToCloudinary !== 'function' || !window.ZYNQRA_CLOUDINARY?.cloudName) {
-        return null;
-    }
-    const res = await window.uploadToCloudinary(file, (pct) => {
-        if (typeof onProgress === 'function') onProgress(pct);
-    }, `zynqra/${folder}`);
-    if (res && res.url && _zynqraIsSafeMediaUrl(res.url)) {
-        return res.url;
-    }
-    return null;
-}
-/* === [CLOUDINARY_ONLY_END] === */
-
 async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
     if (!file) throw new Error('No file provided for upload');
 
-    const contentType = file.type || 'application/octet-stream';
+    const contentType = String(file.type || 'application/octet-stream').toLowerCase();
+    const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/');
 
-    // 1. Cloudinary ONLY for video & image
-    try {
-        const cloudUrl = await _zynqraUploadMediaToCloudinaryOnly(file, folder, onProgress);
-        if (cloudUrl) return cloudUrl;
-    } catch (cloudErr) {
-        console.warn('Cloudinary media fallback:', cloudErr?.message || cloudErr);
-    }
-
-    // 2. Cloudflare R2 Presigned Worker (fallback)
-    const safeFileName = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const objectKey = `${folder}/${safeFileName}`;
-
-    if (ZYNQRA_CLOUD_UPLOAD_WORKER && ZYNQRA_CLOUD_UPLOAD_WORKER.startsWith('https://')) {
+    /* [CLOUDINARY_ONLY_UPLOAD_START] - Videos & Images only */
+    if (isMedia && typeof window.uploadToCloudinary === 'function' && window.ZYNQRA_CLOUDINARY?.cloudName) {
         try {
-            if (onProgress) onProgress(5);
-            const presignRes = await fetch(ZYNQRA_CLOUD_UPLOAD_WORKER, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    key: objectKey,
-                    contentType: contentType,
-                    fileName: file.name,
-                    folder: folder
-                })
-            });
-
-            if (presignRes.ok) {
-                const presignData = await presignRes.json();
-                const uploadUrl = presignData.uploadUrl || presignData.presignedUrl || presignData.url;
-                const publicUrl = presignData.publicUrl || presignData.fileUrl || presignData.cdnUrl;
-
-                if (uploadUrl) {
-                    await new Promise((resolve, reject) => {
-                        const xhr = new XMLHttpRequest();
-                        xhr.open('PUT', uploadUrl, true);
-                        xhr.setRequestHeader('Content-Type', contentType);
-
-                        xhr.upload.onprogress = (e) => {
-                            if (e.lengthComputable && onProgress) {
-                                const pct = Math.min(98, Math.max(8, Math.round((e.loaded / e.total) * 100)));
-                                onProgress(pct);
-                            }
-                        };
-
-                        xhr.onload = () => {
-                            if (xhr.status >= 200 && xhr.status < 300) {
-                                if (onProgress) onProgress(100);
-                                resolve();
-                            } else {
-                                reject(new Error(`Cloudflare R2 PUT failed with status ${xhr.status}`));
-                            }
-                        };
-
-                        xhr.onerror = () => reject(new Error('Network error uploading to Cloudflare R2'));
-                        xhr.send(file);
-                    });
-
-                    if (publicUrl && _zynqraIsSafeMediaUrl(publicUrl)) {
-                        return publicUrl;
-                    }
-                    if (presignData.publicBaseUrl) {
-                        return `${String(presignData.publicBaseUrl).replace(/\/+$/, '')}/${objectKey}`;
-                    }
-                }
+            const res = await window.uploadToCloudinary(file, (pct) => {
+                if (typeof onProgress === 'function') onProgress(pct);
+            }, `zynqra/${folder}`);
+            if (res && res.url && _zynqraIsSafeMediaUrl(res.url)) {
+                return res.url;
             }
-        } catch (r2Err) {}
+        } catch (cloudErr) {
+            console.warn('Cloudinary fallback to Firebase:', cloudErr?.message || cloudErr);
+        }
     }
+    /* [CLOUDINARY_ONLY_UPLOAD_END] */
 
-    // 3. Firebase Storage fallback (audio/metadata/backup)
+    // Firebase Storage direct fallback (open & reliable)
     return new Promise((resolve, reject) => {
-        const storageRef = storage.ref(`${folder}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`);
+        const cleanName = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+        const storageRef = storage.ref(`${folder}/${cleanName}`);
         const uploadTask = storageRef.put(file);
 
         uploadTask.on(
@@ -1016,9 +977,7 @@ async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
                 const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
                 if (onProgress) onProgress(Math.round(progress));
             },
-            (error) => {
-                reject(error);
-            },
+            (error) => reject(error),
             async () => {
                 try {
                     const downloadURL = await uploadTask.snapshot.ref.getDownloadURL();
@@ -1047,7 +1006,7 @@ function setupUploadForm() {
             return;
         }
 
-        const lockKey = _zynqraAntiHackNonce('video_upload', activeAuthUser.email || '');
+        const lockKey = _zynqraAntiHackKey('video', activeAuthUser.email || '');
         if (_zynqraUploadLocks.has(lockKey)) return;
         _zynqraUploadLocks.add(lockKey);
 
@@ -1073,9 +1032,7 @@ function setupUploadForm() {
             _zynqraUploadLocks.delete(lockKey);
             return;
         }
-
-        const maxVideoSize = 500 * 1024 * 1024;
-        if (videoFile.size > maxVideoSize) {
+        if (videoFile.size > 500 * 1024 * 1024) {
             showToast('Video file size must be under 500MB!', 'error');
             _zynqraUploadLocks.delete(lockKey);
             return;
@@ -1085,8 +1042,7 @@ function setupUploadForm() {
         let flaggedNSFW = containsNSFWText(rawTitle);
         let nsfwReason = flaggedNSFW ? 'NSFW title' : '';
 
-        const isVideoNSFW = await scanVideoFileForNSFW(videoFile);
-        if (isVideoNSFW) {
+        if (await scanVideoFileForNSFW(videoFile)) {
             flaggedNSFW = true;
             nsfwReason = nsfwReason || 'NSFW video frame';
         }
@@ -1204,7 +1160,7 @@ function setupUploadForm() {
         } finally {
             stopAllStudioAudioPreviews();
             if (submitBtn) submitBtn.disabled = false;
-            setTimeout(() => _zynqraUploadLocks.delete(lockKey), 3000);
+            setTimeout(() => _zynqraUploadLocks.delete(lockKey), 2500);
         }
     });
 }
@@ -1424,60 +1380,6 @@ function setupAgoraLiveEngine() {
 
     window.ZynqraLiveEngine = engine;
 }
-
-window.zynqraReportAndAutoHide = async function (collectionName, docId, reason = 'Policy violation') {
-    const cleanCol = ['videos', 'posts', 'liveStreams'].includes(collectionName) ? collectionName : 'videos';
-    const cleanId = String(docId || '').trim();
-    if (!cleanId || typeof db === 'undefined') return;
-    const reporter = String((firebase.auth?.()?.currentUser?.email || window.currentUser?.email || 'anonymous')).toLowerCase().trim();
-    const ref = db.collection(cleanCol).doc(cleanId);
-    const reportKey = `${reporter.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-
-    let count = 1;
-    let shouldHide = false;
-    let ownerEmail = '';
-
-    await db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const data = snap.exists ? (snap.data() || {}) : {};
-        ownerEmail = String(data.uploaderEmail || data.authorEmail || data.hostEmail || '').toLowerCase().trim();
-        const repRef = ref.collection('reports').doc(reportKey);
-        const repSnap = await tx.get(repRef);
-        if (repSnap.exists) {
-            count = Number(data.reportsCount || 0);
-            shouldHide = count >= 10;
-            return;
-        }
-        count = Number(data.reportsCount || 0) + 1;
-        shouldHide = count >= 10;
-        tx.set(repRef, {
-            reporterEmail: reporter,
-            reason: sanitizeHTML(reason).slice(0, 200),
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
-        tx.set(ref, {
-            reportsCount: count,
-            ...(shouldHide ? { isHidden: true, isFlagged: true, status: 'hidden_by_reports', moderationStatus: 'hidden_by_reports' } : {})
-        }, { merge: true });
-    });
-
-    if (shouldHide) {
-        await db.collection('adminAlerts').add({
-            type: '10_reports_review',
-            collectionName: cleanCol,
-            docId: cleanId,
-            creatorEmail: ownerEmail,
-            reportsCount: count,
-            reason: sanitizeHTML(reason),
-            status: 'open',
-            read: false,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(() => {});
-        if (typeof showToast === 'function') showToast('10 reports reached: content hidden & Admin alerted.', 'error');
-    } else if (typeof showToast === 'function') {
-        showToast(`Report submitted (${count}/10).`, 'success');
-    }
-};
 
 // =========================================================================
 // AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + NO COURSE TAB + NEXT BUTTON)
