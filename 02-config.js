@@ -32,6 +32,14 @@ const ZYNQRA_CLOUD_UPLOAD_WORKER = window.ZYNQRA_R2_PRESIGN_ENDPOINT || "https:/
 const AGORA_APP_ID = window.ZYNQRA_AGORA_APP_ID || "";
 const GOOGLE_WEB_CLIENT_ID = window.ZYNQRA_GOOGLE_CLIENT_ID || "542368091275-apps.googleusercontent.com";
 
+// Cloudinary Config (Unsigned Preset: Zynqra_unsigned)
+const ZYNQRA_CLOUDINARY = {
+    cloudName: window.ZYNQRA_CLOUDINARY_CLOUD_NAME || "hv2n1zrw",
+    uploadPreset: window.ZYNQRA_CLOUDINARY_PRESET || "Zynqra_unsigned",
+    folder: "zynqra/media"
+};
+window.ZYNQRA_CLOUDINARY = ZYNQRA_CLOUDINARY;
+
 // Global Application State
 let currentUser = null;
 let activeChannelContext = null;
@@ -173,3 +181,50 @@ function showToast(message, type = 'success') {
 }
 window.showToast = showToast;
 
+async function uploadToCloudinary(file, onProgress, folderOverride) {
+    if (!file) throw new Error('No file selected');
+    const cfg = window.ZYNQRA_CLOUDINARY || ZYNQRA_CLOUDINARY;
+    const isVideo = String(file.type || '').startsWith('video/');
+    const resourceType = isVideo ? 'video' : 'image';
+    const endpoint = `https://api.cloudinary.com/v1_1/${cfg.cloudName}/${resourceType}/upload`;
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('upload_preset', cfg.uploadPreset);
+    formData.append('folder', folderOverride || cfg.folder || 'zynqra/media');
+
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', endpoint);
+
+        xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable && typeof onProgress === 'function') {
+                onProgress(Math.round((e.loaded / e.total) * 100));
+            }
+        };
+
+        xhr.onload = () => {
+            try {
+                const res = JSON.parse(xhr.responseText || '{}');
+                if (xhr.status >= 200 && xhr.status < 300 && res.secure_url) {
+                    resolve({
+                        url: res.secure_url,
+                        publicId: res.public_id,
+                        resourceType,
+                        durationSec: Math.round(res.duration || 0),
+                        width: res.width || 0,
+                        height: res.height || 0
+                    });
+                } else {
+                    reject(new Error(res.error?.message || 'Cloudinary upload failed'));
+                }
+            } catch (err) {
+                reject(err);
+            }
+        };
+
+        xhr.onerror = () => reject(new Error('Network error during Cloudinary upload'));
+        xhr.send(formData);
+    });
+}
+window.uploadToCloudinary = uploadToCloudinary;
