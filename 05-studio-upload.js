@@ -658,59 +658,62 @@ function _zynqraEnsureLiveThumbnailBar() {
 
     const existing = document.getElementById('zynqraQuickLiveThumbBar');
     if (_zynqraCurrentStudioMode !== 'live') {
-        if (existing) existing.classList.add('hidden');
+        if (existing) existing.remove();
         return;
     }
 
-    const host = document.getElementById('studioDynamicModeArea') || uploadPage;
-    let wrap = existing;
-    if (!wrap) {
-        wrap = document.createElement('div');
-        wrap.id = 'zynqraQuickLiveThumbBar';
-        wrap.className = 'my-3 p-3 rounded-xl bg-dark-800 border border-white/10 space-y-2';
-        wrap.innerHTML = `
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <label class="flex items-center gap-2 text-xs text-gray-200 bg-dark-900 border border-white/10 px-3 py-2 rounded-lg cursor-pointer">
-                    <i class="fa-regular fa-image text-brand-cyan"></i>
-                    <span id="liveThumbnailFileLabel">Live Thumbnail যুক্ত করুন</span>
-                    <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
-                </label>
-                <input id="liveThumbnailUrlInput" type="url" placeholder="Or paste Live Thumbnail URL..." class="w-full bg-dark-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white">
-            </div>
-            <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-lg border border-white/10" alt="">
-        `;
-        host.prepend(wrap);
+    const host = document.getElementById('studioDynamicModeArea');
+    if (!host) return;
+    if (existing) return;
 
-        const fi = document.getElementById('liveThumbnailFileInput');
-        if (fi) {
-            fi.onchange = () => {
-                const f = fi.files?.[0];
-                if (!f) return;
-                const lbl = document.getElementById('liveThumbnailFileLabel');
-                if (lbl) lbl.textContent = f.name;
-                const prev = document.getElementById('liveThumbnailPreviewImg');
-                if (prev) {
-                    prev.src = URL.createObjectURL(f);
-                    prev.classList.remove('hidden');
-                }
-            };
-        }
+    const wrap = document.createElement('div');
+    wrap.id = 'zynqraQuickLiveThumbBar';
+    wrap.className = 'mb-3 p-3 rounded-xl bg-dark-900 border border-white/10 space-y-2';
+    wrap.innerHTML = `
+        <label class="flex items-center gap-2 text-xs text-gray-200 bg-dark-800 border border-white/10 px-3 py-2 rounded-lg cursor-pointer">
+            <i class="fa-regular fa-image text-brand-cyan"></i>
+            <span id="liveThumbnailFileLabel">Live Thumbnail যুক্ত করুন</span>
+            <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
+        </label>
+        <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-lg border border-white/10" alt="">
+    `;
+    host.prepend(wrap);
+
+    const fi = document.getElementById('liveThumbnailFileInput');
+    if (fi) {
+        fi.onchange = () => {
+            const f = fi.files?.[0];
+            if (!f) return;
+            const lbl = document.getElementById('liveThumbnailFileLabel');
+            if (lbl) lbl.textContent = f.name;
+            const prev = document.getElementById('liveThumbnailPreviewImg');
+            if (prev) {
+                prev.src = URL.createObjectURL(f);
+                prev.classList.remove('hidden');
+            }
+        };
     }
-    wrap.classList.remove('hidden');
 }
 
 function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
     try {
         window.dispatchEvent(new CustomEvent('zynqra:content-published', { detail: { type, ...payload } }));
-        if (type === 'post') {
-            window.dispatchEvent(new CustomEvent('zynqra:post-published', { detail: payload }));
-            if (typeof window.loadCommunityPosts === 'function') window.loadCommunityPosts(true);
-            if (typeof window.loadPosts === 'function') window.loadPosts(true);
-            if (typeof window.renderFollowingFeed === 'function') window.renderFollowingFeed(true);
-        } else {
-            if (typeof window.loadVideos === 'function') window.loadVideos(true);
-            if (typeof window.renderHomeFeed === 'function') window.renderHomeFeed(true);
-        }
+        const refreshFns = type === 'post'
+            ? [
+                'loadCommunityPosts', 'loadPosts', 'renderFollowingFeed',
+                'loadProfilePosts', 'loadUserPosts', 'renderProfilePosts',
+                'renderProfileTab', 'loadProfileData'
+            ]
+            : [
+                'loadVideos', 'renderHomeFeed', 'loadShorts', 'renderShortsFeed',
+                'loadUserVideos', 'loadProfileVideos', 'renderProfileTab', 'loadProfileData'
+            ];
+
+        refreshFns.forEach((fnName) => {
+            if (typeof window[fnName] === 'function') {
+                try { window[fnName](true); } catch (_) { try { window[fnName](); } catch (__) {} }
+            }
+        });
     } catch (_) {}
 }
 
@@ -849,14 +852,11 @@ function renderStudioModeUI(mode) {
 
                 <input id="liveStreamTitleInput" type="text" placeholder="Enter your live stream title..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-brand-cyan">
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2.5 rounded-xl cursor-pointer hover:border-brand-cyan/50">
-                        <i class="fa-regular fa-image text-brand-cyan"></i>
-                        <span id="liveThumbnailFileLabel">Live Thumbnail যুক্ত করুন</span>
-                        <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
-                    </label>
-                    <input id="liveThumbnailUrlInput" type="url" placeholder="Or paste Live Thumbnail URL..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-cyan">
-                </div>
+                <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2.5 rounded-xl cursor-pointer hover:border-brand-cyan/50">
+                    <i class="fa-regular fa-image text-brand-cyan"></i>
+                    <span id="liveThumbnailFileLabel">Live Thumbnail যুক্ত করুন</span>
+                    <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
+                </label>
 
                 <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-xl border border-white/10 bg-black">
 
@@ -1474,11 +1474,8 @@ function setupAgoraLiveEngine() {
 
                 let thumbnailUrl = '';
                 const thumbFile = document.getElementById('liveThumbnailFileInput')?.files?.[0] || null;
-                const thumbUrlInput = (document.getElementById('liveThumbnailUrlInput')?.value || '').trim();
                 if (thumbFile) {
                     thumbnailUrl = await uploadFileToStorage(thumbFile, 'live_thumbnails');
-                } else if (thumbUrlInput) {
-                    thumbnailUrl = safeUrl(thumbUrlInput, '');
                 }
 
                 const publisher = getActivePublisherIdentity(activeAuthUser);
