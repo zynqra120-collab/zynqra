@@ -26,19 +26,27 @@ try {
     db.settings({ merge: true });
 } catch (e) {}
 
-// Cloudflare Workers Endpoints
+// Google Client ID
+const GOOGLE_WEB_CLIENT_ID = window.ZYNQRA_GOOGLE_CLIENT_ID || "542368091275-apps.googleusercontent.com";
+
+// =========================================================================
+// Cloudflare Workers Endpoints (পরে কমেন্ট সরিয়ে এগুলো ব্যবহার করবেন)
+// =========================================================================
 const AGORA_WORKER_ENDPOINT = "https://zynqra-agora-token.sadhinahmed718.workers.dev";
 const ZYNQRA_CLOUD_UPLOAD_WORKER = window.ZYNQRA_R2_PRESIGN_ENDPOINT || "https://zynqra-api.sadhinahmed718.workers.dev";
 const AGORA_APP_ID = window.ZYNQRA_AGORA_APP_ID || "";
-const GOOGLE_WEB_CLIENT_ID = window.ZYNQRA_GOOGLE_CLIENT_ID || "542368091275-apps.googleusercontent.com";
 
-// Cloudinary Config (Unsigned Preset: Zynqra_unsigned)
+// =========================================================================
+// Cloudinary Config (টেস্টের জন্য কমেন্ট করা - শুধু ভিডিও ও ছবি আপলোডের জন্য)
+// =========================================================================
+/*
 const ZYNQRA_CLOUDINARY = {
     cloudName: window.ZYNQRA_CLOUDINARY_CLOUD_NAME || "hv2n1zrw",
     uploadPreset: window.ZYNQRA_CLOUDINARY_PRESET || "Zynqra_unsigned",
     folder: "zynqra/media"
 };
 window.ZYNQRA_CLOUDINARY = ZYNQRA_CLOUDINARY;
+*/
 
 // Global Application State
 let currentUser = null;
@@ -181,9 +189,15 @@ function showToast(message, type = 'success') {
 }
 window.showToast = showToast;
 
+// Cloudinary Upload Function (টেস্টের জন্য কমেন্ট করা)
+/*
 async function uploadToCloudinary(file, onProgress, folderOverride) {
     if (!file) throw new Error('No file selected');
-    const cfg = window.ZYNQRA_CLOUDINARY || ZYNQRA_CLOUDINARY;
+    const cfg = window.ZYNQRA_CLOUDINARY || {
+        cloudName: "hv2n1zrw",
+        uploadPreset: "Zynqra_unsigned",
+        folder: "zynqra/media"
+    };
     const isVideo = String(file.type || '').startsWith('video/');
     const resourceType = isVideo ? 'video' : 'image';
     const endpoint = `https://api.cloudinary.com/v1_1/${cfg.cloudName}/${resourceType}/upload`;
@@ -228,3 +242,4 @@ async function uploadToCloudinary(file, onProgress, folderOverride) {
     });
 }
 window.uploadToCloudinary = uploadToCloudinary;
+*/
