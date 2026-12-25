@@ -654,52 +654,36 @@ function _zynqraEnsureCoverInputExists() {
     return thumbInput;
 }
 
-function _zynqraEnsureLiveThumbnailBar() {
+function _zynqraPositionLiveThumbnailCleanly() {
     const uploadPage = document.getElementById('page-upload');
-    if (!uploadPage) return;
+    if (!uploadPage || _zynqraCurrentStudioMode !== 'live') return;
 
-    const existing = document.getElementById('zynqraQuickLiveThumbBar');
-    if (_zynqraCurrentStudioMode !== 'live') {
-        if (existing) existing.remove();
-        return;
-    }
+    // উপরে কাটা পড়া duplicate quick bar থাকলে সরিয়ে দিন
+    const quickBar = document.getElementById('zynqraQuickLiveThumbBar');
+    if (quickBar) quickBar.remove();
 
-    // Remove stray URL input if present inside Live mode
     const strayUrl = document.getElementById('liveThumbnailUrlInput');
     if (strayUrl) strayUrl.remove();
 
-    const host = document.getElementById('studioDynamicModeArea') || uploadPage;
-    let wrap = existing;
-    if (!wrap) {
-        wrap = document.createElement('div');
-        wrap.id = 'zynqraQuickLiveThumbBar';
-        wrap.className = 'my-3 p-3 rounded-xl bg-dark-800 border border-white/10 space-y-2';
-        wrap.innerHTML = `
-            <label class="flex items-center gap-2 text-xs text-gray-200 bg-dark-900 border border-white/10 px-3 py-2 rounded-lg cursor-pointer">
-                <i class="fa-regular fa-image text-brand-cyan"></i>
-                <span id="liveThumbnailFileLabel">Add Live Thumbnail</span>
-                <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
-            </label>
-            <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-lg border border-white/10" alt="">
-        `;
-        host.prepend(wrap);
+    const frame = document.getElementById('agoraCameraFrame');
+    const labels = Array.from(uploadPage.querySelectorAll('label'))
+        .filter(l => l.querySelector('#liveThumbnailFileInput'));
+    if (labels.length > 1) {
+        labels.slice(0, -1).forEach(el => el.remove());
+    }
 
-        const fi = document.getElementById('liveThumbnailFileInput');
-        if (fi) {
-            fi.onchange = () => {
-                const f = fi.files?.[0];
-                if (!f) return;
-                const lbl = document.getElementById('liveThumbnailFileLabel');
-                if (lbl) lbl.textContent = f.name;
-                const prev = document.getElementById('liveThumbnailPreviewImg');
-                if (prev) {
-                    prev.src = URL.createObjectURL(f);
-                    prev.classList.remove('hidden');
-                }
-            };
+    const thumbLabel = labels[0] || null;
+    const thumbPreview = document.getElementById('liveThumbnailPreviewImg');
+    if (frame && frame.parentElement) {
+        if (thumbLabel) {
+            thumbLabel.classList.add('mt-3');
+            frame.insertAdjacentElement('afterend', thumbLabel);
+        }
+        if (thumbPreview) {
+            thumbPreview.classList.add('mt-2');
+            (thumbLabel || frame).insertAdjacentElement('afterend', thumbPreview);
         }
     }
-    wrap.classList.remove('hidden');
 }
 
 function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
@@ -749,7 +733,7 @@ function _zynqraEnsureCourseTabAndNextHandler() {
     if (!uploadPage) return;
     _zynqraBindAudioPreviewStoppers();
     _zynqraEnsureCoverInputExists();
-    _zynqraEnsureLiveThumbnailBar();
+    _zynqraPositionLiveThumbnailCleanly();
 
     const modeBar = _zynqraFindStudioModeBar();
     if (modeBar) {
@@ -783,6 +767,7 @@ function _zynqraEnsureCourseTabAndNextHandler() {
             e.stopPropagation();
             stopAllStudioAudioPreviews();
 
+            // Post মোডে কোনো আলাদা পেজ না খুলে ডাইরেক্ট ছবি/ক্যাপশন পোস্ট
             if (_zynqraCurrentStudioMode === 'post') {
                 if (typeof window.publishCommunityPost === 'function') {
                     window.publishCommunityPost();
@@ -790,12 +775,18 @@ function _zynqraEnsureCourseTabAndNextHandler() {
                 return;
             }
 
+            // Video / Short মোডে Next এর মাধ্যমে আপলোড ফর্ম/স্টেপ খোলা
             const form = document.getElementById('uploadForm');
+            const vInput = document.getElementById('videoFileInput');
             if (form) {
                 form.classList.remove('hidden');
                 form.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 const titleInput = document.getElementById('videoTitleInput');
-                if (titleInput) titleInput.focus();
+                if (titleInput) {
+                    titleInput.focus();
+                } else if (vInput && (!vInput.files || vInput.files.length === 0)) {
+                    vInput.click();
+                }
             }
         });
     }
@@ -879,6 +870,10 @@ function renderStudioModeUI(mode) {
 
                 <input id="liveStreamTitleInput" type="text" placeholder="Enter your live stream title..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-brand-cyan">
 
+                <div id="agoraCameraFrame" class="relative w-full max-w-2xl mx-auto aspect-video bg-black rounded-xl overflow-hidden border border-white/10 transition-all duration-300">
+                    <video id="agoraLocalPreviewVideo" autoplay muted playsinline class="w-full h-full object-cover"></video>
+                </div>
+
                 <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2.5 rounded-xl cursor-pointer hover:border-brand-cyan/50">
                     <i class="fa-regular fa-image text-brand-cyan"></i>
                     <span id="liveThumbnailFileLabel">Add Live Thumbnail</span>
@@ -886,10 +881,6 @@ function renderStudioModeUI(mode) {
                 </label>
 
                 <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-xl border border-white/10 bg-black">
-
-                <div id="agoraCameraFrame" class="relative w-full max-w-2xl mx-auto aspect-video bg-black rounded-xl overflow-hidden border border-white/10 transition-all duration-300">
-                    <video id="agoraLocalPreviewVideo" autoplay muted playsinline class="w-full h-full object-cover"></video>
-                </div>
 
                 <div id="agoraLivePlaceholder" class="text-center text-gray-400 text-xs py-2">
                     <i class="fa-solid fa-video mr-1.5 text-brand-cyan"></i>
@@ -981,7 +972,7 @@ function renderStudioModeUI(mode) {
                         </div>
                     </div>
                     <button id="publishCommunityPostBtn" type="button" onclick="publishCommunityPost()" class="px-4 py-1.5 rounded-lg bg-[#1877f2] hover:bg-[#166fe5] text-white font-bold text-xs cursor-pointer transition shrink-0">
-                        Publish Post
+                        Direct Post
                     </button>
                 </div>
 
@@ -1021,8 +1012,10 @@ function renderStudioModeUI(mode) {
     } else {
         studioContainer.innerHTML = '';
     }
-    _zynqraEnsureLiveThumbnailBar();
+
+    _zynqraPositionLiveThumbnailCleanly();
     _zynqraSyncNextButtonState();
+    setupUploadForm();
 }
 
 window.publishPrivateCourseFromStudio = async function () {
@@ -1273,9 +1266,9 @@ function setupUploadForm() {
         e.preventDefault();
         e.stopImmediatePropagation();
         stopAllStudioAudioPreviews();
-        if (!checkRateLimit(800)) return;
+        if (typeof checkRateLimit === 'function' && !checkRateLimit(800)) return;
 
-        const activeAuthUser = firebase.auth().currentUser || currentUser;
+        const activeAuthUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || currentUser;
         if (!activeAuthUser) {
             showToast('Please sign in first to publish!', 'error');
             return;
@@ -1652,27 +1645,31 @@ function setupAgoraLiveEngine() {
 // =========================================================================
 // AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + NO COURSE TAB + NEXT/DIRECT POST)
 // =========================================================================
-document.addEventListener('DOMContentLoaded', () => {
+function _zynqraInitStudioOnce() {
     _zynqraInstallStorageGuard();
     _zynqraBindAudioPreviewStoppers();
     _zynqraEnsureCourseTabAndNextHandler();
-    _zynqraSetSingleActiveModeButton('video');
+    _zynqraSetSingleActiveModeButton(_zynqraCurrentStudioMode || 'video');
     setupStudioModeSwitcher();
     setupUploadForm();
     setupAgoraLiveEngine();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    _zynqraInitStudioOnce();
 });
 
-if (typeof window.switchPage === 'function') {
+if (typeof window.switchPage === 'function' && !window.switchPage._uploadBindPatched) {
     const _origSwitchPage = window.switchPage;
     window.switchPage = function (pageId) {
         if (pageId !== 'upload') stopAllStudioAudioPreviews();
         const res = _origSwitchPage.apply(this, arguments);
         if (pageId === 'upload') {
             setTimeout(() => {
-                _zynqraInstallStorageGuard();
-                _zynqraEnsureCourseTabAndNextHandler();
-            }, 60);
+                _zynqraInitStudioOnce();
+            }, 90);
         }
         return res;
     };
+    window.switchPage._uploadBindPatched = true;
 }
