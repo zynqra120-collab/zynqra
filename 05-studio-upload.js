@@ -65,7 +65,6 @@ async function uploadToCloudinaryDirect(file, folder = 'media', onProgress = nul
     try {
         return await tryUpload(ZYNQRA_ACTIVE_CLOUDINARY.uploadPreset);
     } catch (err) {
-        // Fallback preset name check if preset case differs
         if (ZYNQRA_ACTIVE_CLOUDINARY.uploadPreset !== 'zynqra_unsigned') {
             return await tryUpload('zynqra_unsigned');
         }
@@ -73,6 +72,58 @@ async function uploadToCloudinaryDirect(file, folder = 'media', onProgress = nul
     }
 }
 // [CLOUDINARY END] --------------------------------------------------------
+
+// Guard: prevent accidental Firebase Storage (storage/unknown) calls from other scripts
+function _zynqraInstallStorageGuard() {
+    try {
+        if (typeof storage === 'undefined' || !storage || typeof storage.ref !== 'function') return;
+        if (storage._zynqraGuarded) return;
+        storage._zynqraGuarded = true;
+
+        const origRef = storage.ref.bind(storage);
+        storage.ref = function (path) {
+            const refObj = origRef(path);
+            if (refObj && typeof refObj.put === 'function' && !refObj._zynqraPutGuarded) {
+                refObj._zynqraPutGuarded = true;
+                refObj.put = function (file) {
+                    const mime = String(file && file.type || '').toLowerCase();
+                    const isMedia = mime.startsWith('video/') || mime.startsWith('image/') || mime.startsWith('audio/');
+                    if (isMedia && typeof uploadToCloudinaryDirect === 'function') {
+                        const folder = String(path || 'media').split('/')[0] || 'media';
+                        const uploadPromise = uploadToCloudinaryDirect(file, folder);
+                        return {
+                            then: (res, rej) => uploadPromise.then((url) => ({
+                                ref: { getDownloadURL: async () => url }
+                            })).then(res, rej),
+                            catch: (rej) => uploadPromise.catch(rej),
+                            on: (evt, nextCb, errCb, doneCb) => {
+                                uploadPromise.then((url) => {
+                                    if (typeof doneCb === 'function') doneCb();
+                                    if (typeof nextCb === 'function') {
+                                        nextCb({
+                                            bytesTransferred: file.size || 1,
+                                            totalBytes: file.size || 1,
+                                            state: 'success',
+                                            ref: { getDownloadURL: async () => url }
+                                        });
+                                    }
+                                }).catch((err) => {
+                                    if (typeof errCb === 'function') errCb(err);
+                                });
+                            }
+                        };
+                    }
+                    return {
+                        then: (res) => Promise.resolve(res && res({ ref: { getDownloadURL: async () => '' } })),
+                        catch: () => Promise.resolve(),
+                        on: () => {}
+                    };
+                };
+            }
+            return refObj;
+        };
+    } catch (_) {}
+}
 
 let _zynqraActiveStudioAudio = null;
 let _zynqraCurrentStudioMode = 'video';
@@ -988,7 +1039,6 @@ async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
     const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/') || contentType.startsWith('audio/');
 
     // [CLOUDINARY UPLOAD HOOK] --------------------------------------------
-    // Primary & sole media uploader to avoid Firebase Storage (storage/unknown)
     if (isMedia && typeof uploadToCloudinaryDirect === 'function') {
         const cloudUrl = await uploadToCloudinaryDirect(file, folder, onProgress);
         if (cloudUrl && _zynqraIsSafeMediaUrl(cloudUrl)) {
@@ -998,7 +1048,6 @@ async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
     }
     // ---------------------------------------------------------------------
 
-    // Non-media fallback: Cloudflare R2 Presigned Worker
     const safeFileName = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const objectKey = `${folder}/${safeFileName}`;
 
@@ -1230,14 +1279,22 @@ function setupAgoraLiveEngine() {
                 if (stopBtn) stopBtn.classList.remove('hidden');
 
                 const isPortrait = aspectRatio === '9:16';
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: {
-                        width: { ideal: isPortrait ? 720 : 1280 },
-                        height: { ideal: isPortrait ? 1280 : 720 },
-                        aspectRatio: isPortrait ? 9 / 16 : 16 / 9
-                    },
-                    audio: true
-                });
+                const videoConstraints = {
+                    width: { ideal: isPortrait ? 720 : 1280 },
+                    height: { ideal: isPortrait ? 1280 : 720 },
+                    aspectRatio: isPortrait ? 9 / 16 : 16 / 9
+                };
+
+                let stream = null;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: true });
+                } catch (_) {
+                    try {
+                        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                    } catch (camErr) {
+                        throw new Error('Camera/Mic permission denied in browser settings.');
+                    }
+                }
                 localStream = stream;
 
                 const camFrame = document.getElementById('agoraCameraFrame');
@@ -1416,6 +1473,7 @@ function setupAgoraLiveEngine() {
 // AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + NO COURSE TAB + NEXT/DIRECT POST)
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
+    _zynqraInstallStorageGuard();
     _zynqraBindAudioPreviewStoppers();
     _zynqraEnsureCourseTabAndNextHandler();
     _zynqraSetSingleActiveModeButton('video');
@@ -1431,6 +1489,7 @@ if (typeof window.switchPage === 'function') {
         const res = _origSwitchPage.apply(this, arguments);
         if (pageId === 'upload') {
             setTimeout(() => {
+                _zynqraInstallStorageGuard();
                 _zynqraEnsureCourseTabAndNextHandler();
             }, 60);
         }
