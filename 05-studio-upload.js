@@ -493,7 +493,7 @@ window.reportContentByUser = async function (collectionName, docId, reason = 'Us
 
         const existing = await reportRef.get();
         if (existing.exists) {
-            if (typeof showToast === 'function') showToast('আপনি আগেই এই কনটেন্টে রিপোর্ট করেছেন।', 'error');
+            if (typeof showToast === 'function') showToast('You have already reported this content.', 'error');
             return false;
         }
 
@@ -510,9 +510,9 @@ window.reportContentByUser = async function (collectionName, docId, reason = 'Us
 
         if (reportCount >= 10) {
             await _zynqraRecordAutoHiddenContent(collectionName, docId, `Auto-hidden: ${reportCount} user reports`, { reportCount });
-            if (typeof showToast === 'function') showToast('১০টি রিপোর্টের কারণে কনটেন্টটি অটো-হাইড করা হয়েছে।', 'success');
+            if (typeof showToast === 'function') showToast('Content auto-hidden after 10 reports.', 'success');
         } else {
-            if (typeof showToast === 'function') showToast(`রিপোর্ট গ্রহণ করা হয়েছে (${reportCount}/10)।`, 'success');
+            if (typeof showToast === 'function') showToast(`Report submitted (${reportCount}/10).`, 'success');
         }
         return true;
     } catch (err) {
@@ -610,7 +610,7 @@ function _zynqraFindNextButton() {
     const btns = Array.from(uploadPage.querySelectorAll('button'));
     return btns.find(b => {
         const txt = (b.textContent || '').toLowerCase();
-        return txt.includes('next') || txt.includes('ডাইরেক্ট পোস্ট');
+        return txt.includes('next') || txt.includes('publish post') || txt.includes('direct post') || txt.includes('ডাইরেক্ট পোস্ট');
     });
 }
 
@@ -619,7 +619,7 @@ function _zynqraSyncNextButtonState() {
     if (!nextBtn) return;
 
     if (_zynqraCurrentStudioMode === 'post') {
-        nextBtn.textContent = 'ডাইরেক্ট পোস্ট';
+        nextBtn.textContent = 'Direct Post';
         nextBtn.disabled = false;
         nextBtn.style.backgroundColor = '#1877f2';
         nextBtn.style.color = '#ffffff';
@@ -658,62 +658,73 @@ function _zynqraEnsureLiveThumbnailBar() {
 
     const existing = document.getElementById('zynqraQuickLiveThumbBar');
     if (_zynqraCurrentStudioMode !== 'live') {
-        if (existing) existing.remove();
+        if (existing) existing.classList.add('hidden');
         return;
     }
 
-    const host = document.getElementById('studioDynamicModeArea');
-    if (!host) return;
-    if (existing) return;
+    // Remove stray URL input if present inside Live mode
+    const strayUrl = document.getElementById('liveThumbnailUrlInput');
+    if (strayUrl) strayUrl.remove();
 
-    const wrap = document.createElement('div');
-    wrap.id = 'zynqraQuickLiveThumbBar';
-    wrap.className = 'mb-3 p-3 rounded-xl bg-dark-900 border border-white/10 space-y-2';
-    wrap.innerHTML = `
-        <label class="flex items-center gap-2 text-xs text-gray-200 bg-dark-800 border border-white/10 px-3 py-2 rounded-lg cursor-pointer">
-            <i class="fa-regular fa-image text-brand-cyan"></i>
-            <span id="liveThumbnailFileLabel">Live Thumbnail যুক্ত করুন</span>
-            <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
-        </label>
-        <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-lg border border-white/10" alt="">
-    `;
-    host.prepend(wrap);
+    const host = document.getElementById('studioDynamicModeArea') || uploadPage;
+    let wrap = existing;
+    if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.id = 'zynqraQuickLiveThumbBar';
+        wrap.className = 'my-3 p-3 rounded-xl bg-dark-800 border border-white/10 space-y-2';
+        wrap.innerHTML = `
+            <label class="flex items-center gap-2 text-xs text-gray-200 bg-dark-900 border border-white/10 px-3 py-2 rounded-lg cursor-pointer">
+                <i class="fa-regular fa-image text-brand-cyan"></i>
+                <span id="liveThumbnailFileLabel">Add Live Thumbnail</span>
+                <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
+            </label>
+            <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-lg border border-white/10" alt="">
+        `;
+        host.prepend(wrap);
 
-    const fi = document.getElementById('liveThumbnailFileInput');
-    if (fi) {
-        fi.onchange = () => {
-            const f = fi.files?.[0];
-            if (!f) return;
-            const lbl = document.getElementById('liveThumbnailFileLabel');
-            if (lbl) lbl.textContent = f.name;
-            const prev = document.getElementById('liveThumbnailPreviewImg');
-            if (prev) {
-                prev.src = URL.createObjectURL(f);
-                prev.classList.remove('hidden');
-            }
-        };
+        const fi = document.getElementById('liveThumbnailFileInput');
+        if (fi) {
+            fi.onchange = () => {
+                const f = fi.files?.[0];
+                if (!f) return;
+                const lbl = document.getElementById('liveThumbnailFileLabel');
+                if (lbl) lbl.textContent = f.name;
+                const prev = document.getElementById('liveThumbnailPreviewImg');
+                if (prev) {
+                    prev.src = URL.createObjectURL(f);
+                    prev.classList.remove('hidden');
+                }
+            };
+        }
     }
+    wrap.classList.remove('hidden');
 }
 
 function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
     try {
         window.dispatchEvent(new CustomEvent('zynqra:content-published', { detail: { type, ...payload } }));
-        const refreshFns = type === 'post'
-            ? [
-                'loadCommunityPosts', 'loadPosts', 'renderFollowingFeed',
-                'loadProfilePosts', 'loadUserPosts', 'renderProfilePosts',
-                'renderProfileTab', 'loadProfileData'
-            ]
-            : [
-                'loadVideos', 'renderHomeFeed', 'loadShorts', 'renderShortsFeed',
-                'loadUserVideos', 'loadProfileVideos', 'renderProfileTab', 'loadProfileData'
+        if (type === 'post') {
+            window.dispatchEvent(new CustomEvent('zynqra:post-published', { detail: payload }));
+            const postHooks = [
+                'loadCommunityPosts', 'loadPosts', 'renderPostsFeed', 'renderFollowingFeed',
+                'loadProfilePosts', 'loadUserPosts', 'renderProfile', 'loadProfileData'
             ];
-
-        refreshFns.forEach((fnName) => {
-            if (typeof window[fnName] === 'function') {
-                try { window[fnName](true); } catch (_) { try { window[fnName](); } catch (__) {} }
-            }
-        });
+            postHooks.forEach((fn) => {
+                if (typeof window[fn] === 'function') {
+                    try { window[fn](true); } catch (_) { try { window[fn](); } catch (__) {} }
+                }
+            });
+        } else {
+            const videoHooks = [
+                'loadVideos', 'renderHomeFeed', 'loadShorts', 'renderShortsFeed',
+                'loadProfileVideos', 'loadProfileShorts', 'renderProfile', 'loadProfileData'
+            ];
+            videoHooks.forEach((fn) => {
+                if (typeof window[fn] === 'function') {
+                    try { window[fn](true); } catch (_) { try { window[fn](); } catch (__) {} }
+                }
+            });
+        }
     } catch (_) {}
 }
 
@@ -854,7 +865,7 @@ function renderStudioModeUI(mode) {
 
                 <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2.5 rounded-xl cursor-pointer hover:border-brand-cyan/50">
                     <i class="fa-regular fa-image text-brand-cyan"></i>
-                    <span id="liveThumbnailFileLabel">Live Thumbnail যুক্ত করুন</span>
+                    <span id="liveThumbnailFileLabel">Add Live Thumbnail</span>
                     <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
                 </label>
 
@@ -938,7 +949,7 @@ function renderStudioModeUI(mode) {
         }
     } else if (safeMode === 'post') {
         const activeAuthUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || currentUser;
-        const pub = activeAuthUser ? getActivePublisherIdentity(activeAuthUser) : { name: 'Sadhin Islam Ayaan', avatar: 'https://picsum.photos/seed/user/100/100' };
+        const pub = activeAuthUser ? getActivePublisherIdentity(activeAuthUser) : { name: 'Sadhin Ahmed', avatar: 'https://picsum.photos/seed/user/100/100' };
 
         studioContainer.innerHTML = `
             <div class="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-lg overflow-hidden max-w-xl mx-auto">
@@ -954,20 +965,20 @@ function renderStudioModeUI(mode) {
                         </div>
                     </div>
                     <button id="publishCommunityPostBtn" type="button" onclick="publishCommunityPost()" class="px-4 py-1.5 rounded-lg bg-[#1877f2] hover:bg-[#166fe5] text-white font-bold text-xs cursor-pointer transition shrink-0">
-                        ডাইরেক্ট পোস্ট
+                        Publish Post
                     </button>
                 </div>
 
                 <div class="p-4 space-y-3">
-                    <textarea id="communityPostTextInput" rows="3" placeholder="Caption লিখুন..." class="w-full bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none"></textarea>
+                    <textarea id="communityPostTextInput" rows="3" placeholder="Write a caption..." class="w-full bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none"></textarea>
 
                     <label class="block cursor-pointer group">
                         <div id="communityPostDropzone" class="w-full aspect-[4/5] max-h-[420px] rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center overflow-hidden relative group-hover:border-[#1877f2] transition">
                             <img id="communityPostPreviewImg" class="hidden w-full h-full object-cover" alt="">
                             <div id="communityPostEmptyState" class="text-center p-4 space-y-1.5">
                                 <i class="fa-regular fa-image text-2xl text-[#1877f2]"></i>
-                                <div id="communityPostImageLabel" class="text-xs font-semibold text-slate-700">ফটো সিলেক্ট করুন (ছবির মতো পোস্ট)</div>
-                                <div class="text-[11px] text-slate-400">Public বা Followers Only ফিডে দেখাবে</div>
+                                <div id="communityPostImageLabel" class="text-xs font-semibold text-slate-700">Select photo to post directly</div>
+                                <div class="text-[11px] text-slate-400">Shows in Public or Followers feed & Profile</div>
                             </div>
                         </div>
                         <input id="communityPostImageInput" type="file" accept="image/*" class="hidden">
@@ -1090,7 +1101,7 @@ window.publishCommunityPost = async function () {
     const followersOnly = visibility === 'followers_only';
 
     if (!postText && !imgFile) {
-        showToast('Caption লিখুন অথবা ফটো সিলেক্ট করুন!', 'error');
+        showToast('Please add a caption or select a photo!', 'error');
         return;
     }
 
@@ -1161,7 +1172,7 @@ window.publishCommunityPost = async function () {
         }
         if (empty) empty.classList.remove('hidden');
         const lbl = document.getElementById('communityPostImageLabel');
-        if (lbl) lbl.textContent = 'ফটো সিলেক্ট করুন (ছবির মতো পোস্ট)';
+        if (lbl) lbl.textContent = 'Select photo to post directly';
 
         _zynqraRefreshFeedsAfterPublish('post', { id: docRef.id, ...postPayload });
         showToast(followersOnly ? 'Followers-only photo post published!' : 'Public photo post published!');
