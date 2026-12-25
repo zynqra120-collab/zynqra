@@ -131,6 +131,8 @@ let _zynqraActiveStudioAudio = null;
 let _zynqraCurrentStudioMode = 'video';
 let _zynqraStudioMuted = false;
 
+window.ZYNQRA_RECENT_UPLOADS = window.ZYNQRA_RECENT_UPLOADS || { posts: [], videos: [], shorts: [] };
+
 function stopAllStudioAudioPreviews() {
     try {
         if (_zynqraActiveStudioAudio) {
@@ -658,7 +660,7 @@ function _zynqraEnsureLiveThumbnailBar() {
 
     const existing = document.getElementById('zynqraQuickLiveThumbBar');
     if (_zynqraCurrentStudioMode !== 'live') {
-        if (existing) existing.classList.add('hidden');
+        if (existing) existing.remove();
         return;
     }
 
@@ -702,6 +704,20 @@ function _zynqraEnsureLiveThumbnailBar() {
 
 function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
     try {
+        const cacheItem = { ...payload, createdAt: new Date() };
+        if (type === 'post') {
+            window.ZYNQRA_RECENT_UPLOADS.posts.unshift(cacheItem);
+            window.ZYNQRA_RECENT_UPLOADS.posts = window.ZYNQRA_RECENT_UPLOADS.posts.slice(0, 20);
+        } else if (type === 'short') {
+            window.ZYNQRA_RECENT_UPLOADS.shorts.unshift(cacheItem);
+            window.ZYNQRA_RECENT_UPLOADS.shorts = window.ZYNQRA_RECENT_UPLOADS.shorts.slice(0, 20);
+            window.ZYNQRA_RECENT_UPLOADS.videos.unshift(cacheItem);
+            window.ZYNQRA_RECENT_UPLOADS.videos = window.ZYNQRA_RECENT_UPLOADS.videos.slice(0, 20);
+        } else {
+            window.ZYNQRA_RECENT_UPLOADS.videos.unshift(cacheItem);
+            window.ZYNQRA_RECENT_UPLOADS.videos = window.ZYNQRA_RECENT_UPLOADS.videos.slice(0, 20);
+        }
+
         window.dispatchEvent(new CustomEvent('zynqra:content-published', { detail: { type, ...payload } }));
         if (type === 'post') {
             window.dispatchEvent(new CustomEvent('zynqra:post-published', { detail: payload }));
