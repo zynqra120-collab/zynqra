@@ -12,8 +12,6 @@ const NSFW_BLOCKED_TERMS = [
 ];
 
 // [CLOUDINARY START] ------------------------------------------------------
-// পরে সরাতে চাইলে শুধু এই ব্লক ও uploadToCloudinaryDirect কমেন্ট/ডিলিট করুন।
-// তথ্য/লাইক/কমেন্ট/ফলো/ভিউজ/মেসেজ Firebase Firestore-এ থাকবে; শুধু মিডিয়া এখানে।
 const ZYNQRA_ACTIVE_CLOUDINARY = {
     cloudName: (window.ZYNQRA_CLOUDINARY && window.ZYNQRA_CLOUDINARY.cloudName) || "hv2n1zrw",
     uploadPreset: (window.ZYNQRA_CLOUDINARY && window.ZYNQRA_CLOUDINARY.uploadPreset) || "Zynqra_unsigned",
@@ -23,8 +21,13 @@ const ZYNQRA_ACTIVE_CLOUDINARY = {
 async function uploadToCloudinaryDirect(file, folder = 'media', onProgress = null) {
     if (!file) throw new Error('No file selected');
     const mime = String(file.type || '').toLowerCase();
-    const isMedia = mime.startsWith('video/') || mime.startsWith('image/') || mime.startsWith('audio/');
-    const resourceType = (mime.startsWith('video/') || mime.startsWith('audio/')) ? 'video' : 'image';
+    const ext = String(file.name || '').toLowerCase().split('.').pop();
+    const isVideoExt = ['mp4', 'mov', 'webm', 'mkv', '3gp', 'm4v'].includes(ext);
+    const isAudioExt = ['mp3', 'wav', 'aac', 'm4a', 'ogg'].includes(ext);
+    const isImageExt = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext);
+
+    const isMedia = mime.startsWith('video/') || mime.startsWith('image/') || mime.startsWith('audio/') || isVideoExt || isAudioExt || isImageExt;
+    const resourceType = (mime.startsWith('video/') || mime.startsWith('audio/') || isVideoExt || isAudioExt) ? 'video' : 'image';
     if (!isMedia) throw new Error('Unsupported media type');
 
     const endpoint = `https://api.cloudinary.com/v1_1/${ZYNQRA_ACTIVE_CLOUDINARY.cloudName}/${resourceType}/upload`;
@@ -176,6 +179,26 @@ function _zynqraEnsureSoundInputExists() {
         uploadPage.appendChild(soundInput);
     }
     return soundInput;
+}
+
+function _zynqraEnsureDirectPostInputExists() {
+    let directInput = document.getElementById('zynqraDirectPostImageInput');
+    if (!directInput) {
+        directInput = document.createElement('input');
+        directInput.type = 'file';
+        directInput.id = 'zynqraDirectPostImageInput';
+        directInput.accept = 'image/*';
+        directInput.className = 'hidden';
+        const uploadPage = document.getElementById('page-upload') || document.body;
+        uploadPage.appendChild(directInput);
+        directInput.addEventListener('change', async () => {
+            const file = directInput.files?.[0];
+            if (!file) return;
+            await window.publishCommunityPost(file);
+            directInput.value = '';
+        });
+    }
+    return directInput;
 }
 
 function _zynqraSyncPreviewMediaAudio() {
@@ -654,36 +677,12 @@ function _zynqraEnsureCoverInputExists() {
     return thumbInput;
 }
 
-function _zynqraPositionLiveThumbnailCleanly() {
-    const uploadPage = document.getElementById('page-upload');
-    if (!uploadPage || _zynqraCurrentStudioMode !== 'live') return;
-
-    // উপরে কাটা পড়া duplicate quick bar থাকলে সরিয়ে দিন
-    const quickBar = document.getElementById('zynqraQuickLiveThumbBar');
-    if (quickBar) quickBar.remove();
-
+function _zynqraEnsureLiveThumbnailBar() {
+    // উপরে আলাদা করে কাটা পড়া বারটি রিমুভ করা হচ্ছে — থাম্বনেইল এখন লাইভ কার্ডের ভেতরে সুন্দরভাবে আছে।
+    const existing = document.getElementById('zynqraQuickLiveThumbBar');
+    if (existing) existing.remove();
     const strayUrl = document.getElementById('liveThumbnailUrlInput');
     if (strayUrl) strayUrl.remove();
-
-    const frame = document.getElementById('agoraCameraFrame');
-    const labels = Array.from(uploadPage.querySelectorAll('label'))
-        .filter(l => l.querySelector('#liveThumbnailFileInput'));
-    if (labels.length > 1) {
-        labels.slice(0, -1).forEach(el => el.remove());
-    }
-
-    const thumbLabel = labels[0] || null;
-    const thumbPreview = document.getElementById('liveThumbnailPreviewImg');
-    if (frame && frame.parentElement) {
-        if (thumbLabel) {
-            thumbLabel.classList.add('mt-3');
-            frame.insertAdjacentElement('afterend', thumbLabel);
-        }
-        if (thumbPreview) {
-            thumbPreview.classList.add('mt-2');
-            (thumbLabel || frame).insertAdjacentElement('afterend', thumbPreview);
-        }
-    }
 }
 
 function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
@@ -733,7 +732,7 @@ function _zynqraEnsureCourseTabAndNextHandler() {
     if (!uploadPage) return;
     _zynqraBindAudioPreviewStoppers();
     _zynqraEnsureCoverInputExists();
-    _zynqraPositionLiveThumbnailCleanly();
+    _zynqraEnsureLiveThumbnailBar();
 
     const modeBar = _zynqraFindStudioModeBar();
     if (modeBar) {
@@ -754,6 +753,14 @@ function _zynqraEnsureCourseTabAndNextHandler() {
                 const txt = (btn.textContent || '').trim().toLowerCase();
                 const mode = btn.getAttribute('data-studio-mode') ||
                     (txt.includes('short') ? 'short' : txt.includes('live') ? 'live' : txt.includes('post') ? 'post' : 'video');
+                if (mode === 'post') {
+                    // Post বাটনে ক্লিক করলে আলাদা কোনো পেজ আসবে না, সরাসরি ছবি সিলেক্ট হয়ে পোস্ট হবে
+                    _zynqraCurrentStudioMode = 'post';
+                    _zynqraSetSingleActiveModeButton('post');
+                    _zynqraSyncNextButtonState();
+                    _zynqraEnsureDirectPostInputExists().click();
+                    return;
+                }
                 renderStudioModeUI(mode);
             });
         });
@@ -767,26 +774,28 @@ function _zynqraEnsureCourseTabAndNextHandler() {
             e.stopPropagation();
             stopAllStudioAudioPreviews();
 
-            // Post মোডে কোনো আলাদা পেজ না খুলে ডাইরেক্ট ছবি/ক্যাপশন পোস্ট
             if (_zynqraCurrentStudioMode === 'post') {
-                if (typeof window.publishCommunityPost === 'function') {
-                    window.publishCommunityPost();
+                const imgInput = document.getElementById('communityPostImageInput') || _zynqraEnsureDirectPostInputExists();
+                if (imgInput && imgInput.files && imgInput.files.length > 0) {
+                    if (typeof window.publishCommunityPost === 'function') window.publishCommunityPost();
+                } else {
+                    _zynqraEnsureDirectPostInputExists().click();
                 }
                 return;
             }
 
-            // Video / Short মোডে Next এর মাধ্যমে আপলোড ফর্ম/স্টেপ খোলা
-            const form = document.getElementById('uploadForm');
+            // Video / Short মোডে Next বাটনের মাধ্যমে আপলোড ফর্ম ওপেন হবে
             const vInput = document.getElementById('videoFileInput');
+            const form = document.getElementById('uploadForm');
             if (form) {
+                if (vInput && (!vInput.files || vInput.files.length === 0)) {
+                    vInput.click();
+                    return;
+                }
                 form.classList.remove('hidden');
                 form.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 const titleInput = document.getElementById('videoTitleInput');
-                if (titleInput) {
-                    titleInput.focus();
-                } else if (vInput && (!vInput.files || vInput.files.length === 0)) {
-                    vInput.click();
-                }
+                if (titleInput) titleInput.focus();
             }
         });
     }
@@ -800,6 +809,7 @@ function _zynqraEnsureCourseTabAndNextHandler() {
             const form = document.getElementById('uploadForm');
             if (form && vInput.files && vInput.files.length > 0) {
                 form.classList.remove('hidden');
+                form.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
         });
     }
@@ -853,7 +863,7 @@ function renderStudioModeUI(mode) {
 
     if (safeMode === 'live') {
         studioContainer.innerHTML = `
-            <div class="bg-dark-800/95 border border-brand-purple/40 rounded-2xl p-5 space-y-4 shadow-xl">
+            <div class="mt-4 bg-dark-800/95 border border-brand-purple/40 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl max-w-2xl mx-auto">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <h4 class="text-white font-bold text-base flex items-center space-x-2">
                         <span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
@@ -870,21 +880,24 @@ function renderStudioModeUI(mode) {
 
                 <input id="liveStreamTitleInput" type="text" placeholder="Enter your live stream title..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-brand-cyan">
 
+                <div class="bg-dark-900/70 border border-white/10 rounded-xl p-3 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <label class="flex items-center space-x-2 text-xs text-gray-200 bg-dark-800 border border-white/10 px-3 py-2 rounded-lg cursor-pointer hover:border-brand-cyan/50 transition">
+                            <i class="fa-regular fa-image text-brand-cyan"></i>
+                            <span id="liveThumbnailFileLabel">Add Live Thumbnail (Optional)</span>
+                            <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
+                        </label>
+                    </div>
+                    <img id="liveThumbnailPreviewImg" class="hidden w-full max-h-48 object-cover rounded-lg border border-white/10 bg-black" alt="Live Thumbnail Preview">
+                </div>
+
                 <div id="agoraCameraFrame" class="relative w-full max-w-2xl mx-auto aspect-video bg-black rounded-xl overflow-hidden border border-white/10 transition-all duration-300">
                     <video id="agoraLocalPreviewVideo" autoplay muted playsinline class="w-full h-full object-cover"></video>
                 </div>
 
-                <label class="flex items-center space-x-2 text-xs text-gray-300 bg-dark-900 border border-white/10 px-3.5 py-2.5 rounded-xl cursor-pointer hover:border-brand-cyan/50">
-                    <i class="fa-regular fa-image text-brand-cyan"></i>
-                    <span id="liveThumbnailFileLabel">Add Live Thumbnail</span>
-                    <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
-                </label>
-
-                <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-xl border border-white/10 bg-black">
-
-                <div id="agoraLivePlaceholder" class="text-center text-gray-400 text-xs py-2">
+                <div id="agoraLivePlaceholder" class="text-center text-gray-400 text-xs py-1">
                     <i class="fa-solid fa-video mr-1.5 text-brand-cyan"></i>
-                    Camera preview starts when you tap Go Live.
+                    Camera preview starts when you tap Start Live Stream.
                 </div>
 
                 <div class="flex flex-wrap gap-3">
@@ -955,67 +968,14 @@ function renderStudioModeUI(mode) {
             };
         }
     } else if (safeMode === 'post') {
-        const activeAuthUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || currentUser;
-        const pub = activeAuthUser ? getActivePublisherIdentity(activeAuthUser) : { name: 'Sadhin Ahmed', avatar: 'https://picsum.photos/seed/user/100/100' };
-
-        studioContainer.innerHTML = `
-            <div class="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-lg overflow-hidden max-w-xl mx-auto">
-                <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2.5 min-w-0">
-                        <img src="${safeUrl(pub.avatar, 'https://picsum.photos/seed/user/100/100')}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0" alt="">
-                        <div class="min-w-0">
-                            <div class="text-sm font-bold text-slate-900 truncate">${pub.name}</div>
-                            <select id="communityPostVisibilitySelect" class="mt-0.5 text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 rounded-md px-2 py-0.5 focus:outline-none">
-                                <option value="public" selected>Public</option>
-                                <option value="followers_only">Followers Only</option>
-                            </select>
-                        </div>
-                    </div>
-                    <button id="publishCommunityPostBtn" type="button" onclick="publishCommunityPost()" class="px-4 py-1.5 rounded-lg bg-[#1877f2] hover:bg-[#166fe5] text-white font-bold text-xs cursor-pointer transition shrink-0">
-                        Direct Post
-                    </button>
-                </div>
-
-                <div class="p-4 space-y-3">
-                    <textarea id="communityPostTextInput" rows="3" placeholder="Write a caption..." class="w-full bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none"></textarea>
-
-                    <label class="block cursor-pointer group">
-                        <div id="communityPostDropzone" class="w-full aspect-[4/5] max-h-[420px] rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center overflow-hidden relative group-hover:border-[#1877f2] transition">
-                            <img id="communityPostPreviewImg" class="hidden w-full h-full object-cover" alt="">
-                            <div id="communityPostEmptyState" class="text-center p-4 space-y-1.5">
-                                <i class="fa-regular fa-image text-2xl text-[#1877f2]"></i>
-                                <div id="communityPostImageLabel" class="text-xs font-semibold text-slate-700">Select photo to post directly</div>
-                                <div class="text-[11px] text-slate-400">Shows in Public or Followers feed & Profile</div>
-                            </div>
-                        </div>
-                        <input id="communityPostImageInput" type="file" accept="image/*" class="hidden">
-                    </label>
-                </div>
-            </div>
-        `;
-        const imgInput = document.getElementById('communityPostImageInput');
-        if (imgInput) {
-            imgInput.onchange = () => {
-                const f = imgInput.files?.[0];
-                if (!f) return;
-                const lbl = document.getElementById('communityPostImageLabel');
-                if (lbl) lbl.textContent = f.name;
-                const prev = document.getElementById('communityPostPreviewImg');
-                const empty = document.getElementById('communityPostEmptyState');
-                if (prev) {
-                    prev.src = URL.createObjectURL(f);
-                    prev.classList.remove('hidden');
-                }
-                if (empty) empty.classList.add('hidden');
-            };
-        }
+        // আলাদা কোনো পেজ রেন্ডার করা হবে না
+        studioContainer.innerHTML = '';
+        _zynqraEnsureDirectPostInputExists().click();
     } else {
         studioContainer.innerHTML = '';
     }
-
-    _zynqraPositionLiveThumbnailCleanly();
+    _zynqraEnsureLiveThumbnailBar();
     _zynqraSyncNextButtonState();
-    setupUploadForm();
 }
 
 window.publishPrivateCourseFromStudio = async function () {
@@ -1094,7 +1054,7 @@ window.publishPrivateCourseFromStudio = async function () {
     }
 };
 
-window.publishCommunityPost = async function () {
+window.publishCommunityPost = async function (directFile = null) {
     stopAllStudioAudioPreviews();
     const activeAuthUser = firebase.auth().currentUser || currentUser;
     if (!activeAuthUser) {
@@ -1105,7 +1065,7 @@ window.publishCommunityPost = async function () {
     const imgEl = document.getElementById('communityPostImageInput') || document.querySelector('#page-upload input[type="file"][accept*="image"]');
     const visEl = document.getElementById('communityPostVisibilitySelect');
     const postText = (textEl?.value || '').trim();
-    const imgFile = imgEl?.files?.[0] || null;
+    const imgFile = directFile || imgEl?.files?.[0] || null;
     const visibility = visEl?.value === 'followers_only' ? 'followers_only' : 'public';
     const followersOnly = visibility === 'followers_only';
 
@@ -1201,6 +1161,13 @@ function setupStudioModeSwitcher() {
             btn.addEventListener('click', () => {
                 stopAllStudioAudioPreviews();
                 const mode = btn.getAttribute('data-studio-mode') || 'video';
+                if (mode === 'post') {
+                    _zynqraCurrentStudioMode = 'post';
+                    _zynqraSetSingleActiveModeButton('post');
+                    _zynqraSyncNextButtonState();
+                    _zynqraEnsureDirectPostInputExists().click();
+                    return;
+                }
                 renderStudioModeUI(mode);
             });
         });
@@ -1211,7 +1178,9 @@ async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
     if (!file) throw new Error('No file provided for upload');
 
     const contentType = String(file.type || '').toLowerCase();
-    const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/') || contentType.startsWith('audio/');
+    const ext = String(file.name || '').toLowerCase().split('.').pop();
+    const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/') || contentType.startsWith('audio/') ||
+        ['mp4', 'mov', 'webm', 'mkv', '3gp', 'm4v', 'mp3', 'wav', 'aac', 'm4a', 'ogg', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext);
 
     // [CLOUDINARY UPLOAD HOOK] --------------------------------------------
     if (isMedia && typeof uploadToCloudinaryDirect === 'function') {
@@ -1266,9 +1235,9 @@ function setupUploadForm() {
         e.preventDefault();
         e.stopImmediatePropagation();
         stopAllStudioAudioPreviews();
-        if (typeof checkRateLimit === 'function' && !checkRateLimit(800)) return;
+        if (!checkRateLimit(800)) return;
 
-        const activeAuthUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || currentUser;
+        const activeAuthUser = firebase.auth().currentUser || currentUser;
         if (!activeAuthUser) {
             showToast('Please sign in first to publish!', 'error');
             return;
@@ -1643,33 +1612,29 @@ function setupAgoraLiveEngine() {
 }
 
 // =========================================================================
-// AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + NO COURSE TAB + NEXT/DIRECT POST)
+// AUTO-INIT & HOOKS
 // =========================================================================
-function _zynqraInitStudioOnce() {
+document.addEventListener('DOMContentLoaded', () => {
     _zynqraInstallStorageGuard();
     _zynqraBindAudioPreviewStoppers();
     _zynqraEnsureCourseTabAndNextHandler();
-    _zynqraSetSingleActiveModeButton(_zynqraCurrentStudioMode || 'video');
+    _zynqraSetSingleActiveModeButton('video');
     setupStudioModeSwitcher();
     setupUploadForm();
     setupAgoraLiveEngine();
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-    _zynqraInitStudioOnce();
 });
 
-if (typeof window.switchPage === 'function' && !window.switchPage._uploadBindPatched) {
+if (typeof window.switchPage === 'function') {
     const _origSwitchPage = window.switchPage;
     window.switchPage = function (pageId) {
         if (pageId !== 'upload') stopAllStudioAudioPreviews();
         const res = _origSwitchPage.apply(this, arguments);
         if (pageId === 'upload') {
             setTimeout(() => {
-                _zynqraInitStudioOnce();
-            }, 90);
+                _zynqraInstallStorageGuard();
+                _zynqraEnsureCourseTabAndNextHandler();
+            }, 60);
         }
         return res;
     };
-    window.switchPage._uploadBindPatched = true;
 }
