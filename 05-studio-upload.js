@@ -11,6 +11,47 @@ const NSFW_BLOCKED_TERMS = [
     'heroin', 'meth', 'পর্ন', 'সেক্স', 'নগ্ন', 'অশ্লীল', 'চোদা', 'চুদা', 'বাল', 'খানকি', 'মাগি', 'আত্মহত্যা'
 ];
 
+// Safe helpers (prevents ReferenceError without breaking globals)
+function _zynqraGetAuthUser() {
+    if (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) {
+        return firebase.auth().currentUser;
+    }
+    return window.currentUser || (typeof currentUser !== 'undefined' ? currentUser : null);
+}
+
+function _zynqraGetDb() {
+    if (typeof db !== 'undefined' && db) return db;
+    return window.db || null;
+}
+
+function _zynqraSanitize(str) {
+    if (typeof sanitizeHTML === 'function') return sanitizeHTML(str);
+    return String(str || '').replace(/[&<>"']/g, (m) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+}
+
+function _zynqraSafeUrl(u, fallback = '') {
+    if (typeof safeUrl === 'function') return safeUrl(u, fallback);
+    if (_zynqraIsSafeMediaUrl(u)) return String(u).trim();
+    return fallback;
+}
+
+function _zynqraGetPublisher(user) {
+    if (typeof getActivePublisherIdentity === 'function' && user) {
+        return getActivePublisherIdentity(user);
+    }
+    const email = String(user?.email || '').toLowerCase().trim();
+    const name = user?.displayName || (email ? email.split('@')[0] : 'Creator');
+    return {
+        email,
+        name,
+        handle: '@' + name.toLowerCase().replace(/[^a-z0-9_]/g, '') || '@creator',
+        avatar: user?.photoURL || 'https://picsum.photos/seed/user/100/100',
+        channelId: user?.uid || email || 'channel_default'
+    };
+}
+
 // [CLOUDINARY START] ------------------------------------------------------
 const ZYNQRA_ACTIVE_CLOUDINARY = {
     cloudName: (window.ZYNQRA_CLOUDINARY && window.ZYNQRA_CLOUDINARY.cloudName) || "hv2n1zrw",
@@ -21,13 +62,8 @@ const ZYNQRA_ACTIVE_CLOUDINARY = {
 async function uploadToCloudinaryDirect(file, folder = 'media', onProgress = null) {
     if (!file) throw new Error('No file selected');
     const mime = String(file.type || '').toLowerCase();
-    const ext = String(file.name || '').toLowerCase().split('.').pop();
-    const isVideoExt = ['mp4', 'mov', 'webm', 'mkv', '3gp', 'm4v'].includes(ext);
-    const isAudioExt = ['mp3', 'wav', 'aac', 'm4a', 'ogg'].includes(ext);
-    const isImageExt = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext);
-
-    const isMedia = mime.startsWith('video/') || mime.startsWith('image/') || mime.startsWith('audio/') || isVideoExt || isAudioExt || isImageExt;
-    const resourceType = (mime.startsWith('video/') || mime.startsWith('audio/') || isVideoExt || isAudioExt) ? 'video' : 'image';
+    const isMedia = mime.startsWith('video/') || mime.startsWith('image/') || mime.startsWith('audio/');
+    const resourceType = (mime.startsWith('video/') || mime.startsWith('audio/')) ? 'video' : 'image';
     if (!isMedia) throw new Error('Unsupported media type');
 
     const endpoint = `https://api.cloudinary.com/v1_1/${ZYNQRA_ACTIVE_CLOUDINARY.cloudName}/${resourceType}/upload`;
@@ -70,8 +106,11 @@ async function uploadToCloudinaryDirect(file, folder = 'media', onProgress = nul
     try {
         return await tryUpload(ZYNQRA_ACTIVE_CLOUDINARY.uploadPreset);
     } catch (err) {
-        if (ZYNQRA_ACTIVE_CLOUDINARY.uploadPreset !== 'zynqra_unsigned') {
-            return await tryUpload('zynqra_unsigned');
+        const fallbackPreset = ZYNQRA_ACTIVE_CLOUDINARY.uploadPreset === 'Zynqra_unsigned'
+            ? 'zynqra_unsigned'
+            : 'Zynqra_unsigned';
+        if (ZYNQRA_ACTIVE_CLOUDINARY.uploadPreset !== fallbackPreset) {
+            return await tryUpload(fallbackPreset);
         }
         throw err;
     }
@@ -179,26 +218,6 @@ function _zynqraEnsureSoundInputExists() {
         uploadPage.appendChild(soundInput);
     }
     return soundInput;
-}
-
-function _zynqraEnsureDirectPostInputExists() {
-    let directInput = document.getElementById('zynqraDirectPostImageInput');
-    if (!directInput) {
-        directInput = document.createElement('input');
-        directInput.type = 'file';
-        directInput.id = 'zynqraDirectPostImageInput';
-        directInput.accept = 'image/*';
-        directInput.className = 'hidden';
-        const uploadPage = document.getElementById('page-upload') || document.body;
-        uploadPage.appendChild(directInput);
-        directInput.addEventListener('change', async () => {
-            const file = directInput.files?.[0];
-            if (!file) return;
-            await window.publishCommunityPost(file);
-            directInput.value = '';
-        });
-    }
-    return directInput;
 }
 
 function _zynqraSyncPreviewMediaAudio() {
@@ -344,6 +363,15 @@ function scanImageElementForNSFW(imgOrCanvasEl) {
 
 function scanVideoFileForNSFW(file) {
     return new Promise((resolve) => {
+        let settled = false;
+        const done = (val) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(safetyTimer);
+            resolve(val);
+        };
+        const safetyTimer = setTimeout(() => done(false), 6000);
+
         try {
             const video = document.createElement('video');
             video.muted = true;
@@ -356,8 +384,8 @@ function scanVideoFileForNSFW(file) {
             let idx = 0;
 
             const cleanup = () => {
-                URL.revokeObjectURL(url);
-                video.remove();
+                try { URL.revokeObjectURL(url); } catch (_) {}
+                try { video.remove(); } catch (_) {}
             };
 
             video.onloadedmetadata = () => {
@@ -365,7 +393,7 @@ function scanVideoFileForNSFW(file) {
                 const seekNext = () => {
                     if (idx >= sampleTimes.length) {
                         cleanup();
-                        resolve(flagged);
+                        done(flagged);
                         return;
                     }
                     const targetTime = Math.min(sampleTimes[idx], Math.max(0.1, dur * 0.25 * (idx + 1)));
@@ -376,7 +404,7 @@ function scanVideoFileForNSFW(file) {
                     if (scanImageElementForNSFW(video)) {
                         flagged = true;
                         cleanup();
-                        resolve(true);
+                        done(true);
                         return;
                     }
                     seekNext();
@@ -386,10 +414,10 @@ function scanVideoFileForNSFW(file) {
 
             video.onerror = () => {
                 cleanup();
-                resolve(false);
+                done(false);
             };
         } catch (_) {
-            resolve(false);
+            done(false);
         }
     });
 }
@@ -414,7 +442,7 @@ function _zynqraHasActiveYearlyPremium() {
     if (typeof window.getZynqraPremiumStatus === 'function') {
         return Boolean(window.getZynqraPremiumStatus(window.currentUser).active);
     }
-    const u = window.currentUser;
+    const u = _zynqraGetAuthUser();
     if (!u || !u.isPremium) return false;
     if (!u.premiumExpiresAt) return true;
     const expMs = u.premiumExpiresAt.toDate
@@ -453,10 +481,9 @@ async function _zynqraNotifyModerationEdge(payload) {
 }
 
 async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, extra = {}) {
-    const activeAuthUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || window.currentUser;
-    const publisher = typeof getActivePublisherIdentity === 'function' && activeAuthUser
-        ? getActivePublisherIdentity(activeAuthUser)
-        : { email: activeAuthUser?.email || '', name: activeAuthUser?.displayName || 'Unknown' };
+    const activeAuthUser = _zynqraGetAuthUser();
+    const publisher = _zynqraGetPublisher(activeAuthUser);
+    const database = _zynqraGetDb();
 
     const modPayload = {
         collectionName,
@@ -471,21 +498,21 @@ async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, ext
     };
 
     try {
-        if (docId && typeof db !== 'undefined') {
-            await db.collection(collectionName).doc(docId).set({
+        if (docId && database) {
+            await database.collection(collectionName).doc(docId).set({
                 isHidden: true,
                 moderationStatus: 'flagged_auto_hidden',
                 moderationReason: reason,
                 hiddenAt: firebase.firestore.FieldValue.serverTimestamp()
             }, { merge: true });
         }
-        if (typeof db !== 'undefined') {
-            await db.collection('moderationQueue').add({
+        if (database) {
+            await database.collection('moderationQueue').add({
                 ...modPayload,
                 reviewed: false,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
-            await db.collection('adminNotifications').add({
+            await database.collection('adminNotifications').add({
                 type: 'nsfw_alert',
                 title: 'NSFW / Report Auto-Hidden Content',
                 message: `${publisher.name} (${publisher.email}) - ${reason}`,
@@ -501,19 +528,20 @@ async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, ext
 }
 
 window.reportContentByUser = async function (collectionName, docId, reason = 'User report') {
-    const activeAuthUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || window.currentUser;
+    const activeAuthUser = _zynqraGetAuthUser();
+    const database = _zynqraGetDb();
     if (!activeAuthUser) {
         if (typeof showToast === 'function') showToast('Please sign in to report content.', 'error');
         return false;
     }
-    if (!collectionName || !docId || typeof db === 'undefined') return false;
+    if (!collectionName || !docId || !database) return false;
     if (typeof checkRateLimit === 'function' && !checkRateLimit(1500)) return false;
 
     const reporterId = String(activeAuthUser.uid || activeAuthUser.email || '').replace(/[^a-zA-Z0-9_-]/g, '_');
     if (!reporterId) return false;
 
     try {
-        const docRef = db.collection(collectionName).doc(docId);
+        const docRef = database.collection(collectionName).doc(docId);
         const reportRef = docRef.collection('reports').doc(reporterId);
 
         const existing = await reportRef.get();
@@ -525,7 +553,7 @@ window.reportContentByUser = async function (collectionName, docId, reason = 'Us
         await reportRef.set({
             reporterId,
             reporterEmail: activeAuthUser.email || '',
-            reason: typeof sanitizeHTML === 'function' ? sanitizeHTML(String(reason).slice(0, 200)) : String(reason).slice(0, 200),
+            reason: _zynqraSanitize(String(reason).slice(0, 200)),
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
 
@@ -548,12 +576,13 @@ window.reportContentByUser = async function (collectionName, docId, reason = 'Us
 
 window.ZynqraModeration = {
     async unhideContent(collectionName, docId, adminNote = '') {
-        if (!collectionName || !docId || typeof db === 'undefined') return false;
-        const adminUser = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) || window.currentUser;
-        await db.collection(collectionName).doc(docId).set({
+        const database = _zynqraGetDb();
+        if (!collectionName || !docId || !database) return false;
+        const adminUser = _zynqraGetAuthUser();
+        await database.collection(collectionName).doc(docId).set({
             isHidden: false,
             moderationStatus: 'approved_by_admin',
-            adminNote: typeof sanitizeHTML === 'function' ? sanitizeHTML(adminNote) : adminNote,
+            adminNote: _zynqraSanitize(adminNote),
             unhiddenBy: adminUser?.email || 'admin',
             unhiddenAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
@@ -561,8 +590,9 @@ window.ZynqraModeration = {
         return true;
     },
     async hideContent(collectionName, docId, reason = 'Manual admin hide') {
-        if (!collectionName || !docId || typeof db === 'undefined') return false;
-        await db.collection(collectionName).doc(docId).set({
+        const database = _zynqraGetDb();
+        if (!collectionName || !docId || !database) return false;
+        await database.collection(collectionName).doc(docId).set({
             isHidden: true,
             moderationStatus: 'hidden_by_admin',
             moderationReason: reason,
@@ -677,12 +707,60 @@ function _zynqraEnsureCoverInputExists() {
     return thumbInput;
 }
 
+// Live Thumbnail placed cleanly below the title input (never clipped at top)
 function _zynqraEnsureLiveThumbnailBar() {
-    // উপরে আলাদা করে কাটা পড়া বারটি রিমুভ করা হচ্ছে — থাম্বনেইল এখন লাইভ কার্ডের ভেতরে সুন্দরভাবে আছে।
+    const uploadPage = document.getElementById('page-upload');
+    if (!uploadPage) return;
+
     const existing = document.getElementById('zynqraQuickLiveThumbBar');
-    if (existing) existing.remove();
+    if (_zynqraCurrentStudioMode !== 'live') {
+        if (existing) existing.remove();
+        return;
+    }
+
     const strayUrl = document.getElementById('liveThumbnailUrlInput');
     if (strayUrl) strayUrl.remove();
+
+    const host = document.getElementById('studioDynamicModeArea') || uploadPage;
+    const liveCard = host.querySelector('.bg-dark-800\\/95') || host;
+    const titleEl = document.getElementById('liveStreamTitleInput');
+
+    let wrap = existing;
+    if (!wrap) {
+        wrap = document.createElement('div');
+        wrap.id = 'zynqraQuickLiveThumbBar';
+        wrap.className = 'my-2 p-3 rounded-xl bg-dark-900/90 border border-white/10 space-y-2';
+        wrap.innerHTML = `
+            <label class="flex items-center gap-2 text-xs text-gray-200 bg-dark-800 border border-white/10 px-3 py-2.5 rounded-lg cursor-pointer hover:border-brand-cyan/50 transition">
+                <i class="fa-regular fa-image text-brand-cyan"></i>
+                <span id="liveThumbnailFileLabel">Add Live Thumbnail</span>
+                <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
+            </label>
+            <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-lg border border-white/10" alt="">
+        `;
+
+        if (titleEl && titleEl.parentElement) {
+            titleEl.insertAdjacentElement('afterend', wrap);
+        } else {
+            liveCard.appendChild(wrap);
+        }
+
+        const fi = document.getElementById('liveThumbnailFileInput');
+        if (fi) {
+            fi.onchange = () => {
+                const f = fi.files?.[0];
+                if (!f) return;
+                const lbl = document.getElementById('liveThumbnailFileLabel');
+                if (lbl) lbl.textContent = f.name;
+                const prev = document.getElementById('liveThumbnailPreviewImg');
+                if (prev) {
+                    prev.src = URL.createObjectURL(f);
+                    prev.classList.remove('hidden');
+                }
+            };
+        }
+    }
+    wrap.classList.remove('hidden');
 }
 
 function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
@@ -706,7 +784,7 @@ function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
             window.dispatchEvent(new CustomEvent('zynqra:post-published', { detail: payload }));
             const postHooks = [
                 'loadCommunityPosts', 'loadPosts', 'renderPostsFeed', 'renderFollowingFeed',
-                'loadProfilePosts', 'loadUserPosts', 'renderProfile', 'loadProfileData'
+                'loadFollowingFeed', 'loadProfilePosts', 'loadUserPosts', 'renderProfile', 'loadProfileData'
             ];
             postHooks.forEach((fn) => {
                 if (typeof window[fn] === 'function') {
@@ -732,7 +810,6 @@ function _zynqraEnsureCourseTabAndNextHandler() {
     if (!uploadPage) return;
     _zynqraBindAudioPreviewStoppers();
     _zynqraEnsureCoverInputExists();
-    _zynqraEnsureLiveThumbnailBar();
 
     const modeBar = _zynqraFindStudioModeBar();
     if (modeBar) {
@@ -753,14 +830,6 @@ function _zynqraEnsureCourseTabAndNextHandler() {
                 const txt = (btn.textContent || '').trim().toLowerCase();
                 const mode = btn.getAttribute('data-studio-mode') ||
                     (txt.includes('short') ? 'short' : txt.includes('live') ? 'live' : txt.includes('post') ? 'post' : 'video');
-                if (mode === 'post') {
-                    // Post বাটনে ক্লিক করলে আলাদা কোনো পেজ আসবে না, সরাসরি ছবি সিলেক্ট হয়ে পোস্ট হবে
-                    _zynqraCurrentStudioMode = 'post';
-                    _zynqraSetSingleActiveModeButton('post');
-                    _zynqraSyncNextButtonState();
-                    _zynqraEnsureDirectPostInputExists().click();
-                    return;
-                }
                 renderStudioModeUI(mode);
             });
         });
@@ -775,23 +844,14 @@ function _zynqraEnsureCourseTabAndNextHandler() {
             stopAllStudioAudioPreviews();
 
             if (_zynqraCurrentStudioMode === 'post') {
-                const imgInput = document.getElementById('communityPostImageInput') || _zynqraEnsureDirectPostInputExists();
-                if (imgInput && imgInput.files && imgInput.files.length > 0) {
-                    if (typeof window.publishCommunityPost === 'function') window.publishCommunityPost();
-                } else {
-                    _zynqraEnsureDirectPostInputExists().click();
+                if (typeof window.publishCommunityPost === 'function') {
+                    window.publishCommunityPost();
                 }
                 return;
             }
 
-            // Video / Short মোডে Next বাটনের মাধ্যমে আপলোড ফর্ম ওপেন হবে
-            const vInput = document.getElementById('videoFileInput');
             const form = document.getElementById('uploadForm');
             if (form) {
-                if (vInput && (!vInput.files || vInput.files.length === 0)) {
-                    vInput.click();
-                    return;
-                }
                 form.classList.remove('hidden');
                 form.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 const titleInput = document.getElementById('videoTitleInput');
@@ -809,7 +869,6 @@ function _zynqraEnsureCourseTabAndNextHandler() {
             const form = document.getElementById('uploadForm');
             if (form && vInput.files && vInput.files.length > 0) {
                 form.classList.remove('hidden');
-                form.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
         });
     }
@@ -863,7 +922,7 @@ function renderStudioModeUI(mode) {
 
     if (safeMode === 'live') {
         studioContainer.innerHTML = `
-            <div class="mt-4 bg-dark-800/95 border border-brand-purple/40 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl max-w-2xl mx-auto">
+            <div class="bg-dark-800/95 border border-brand-purple/40 rounded-2xl p-5 space-y-4 shadow-xl overflow-visible">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <h4 class="text-white font-bold text-base flex items-center space-x-2">
                         <span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
@@ -880,24 +939,13 @@ function renderStudioModeUI(mode) {
 
                 <input id="liveStreamTitleInput" type="text" placeholder="Enter your live stream title..." class="w-full bg-dark-900 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-brand-cyan">
 
-                <div class="bg-dark-900/70 border border-white/10 rounded-xl p-3 space-y-2.5">
-                    <div class="flex items-center justify-between gap-2">
-                        <label class="flex items-center space-x-2 text-xs text-gray-200 bg-dark-800 border border-white/10 px-3 py-2 rounded-lg cursor-pointer hover:border-brand-cyan/50 transition">
-                            <i class="fa-regular fa-image text-brand-cyan"></i>
-                            <span id="liveThumbnailFileLabel">Add Live Thumbnail (Optional)</span>
-                            <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
-                        </label>
-                    </div>
-                    <img id="liveThumbnailPreviewImg" class="hidden w-full max-h-48 object-cover rounded-lg border border-white/10 bg-black" alt="Live Thumbnail Preview">
-                </div>
-
                 <div id="agoraCameraFrame" class="relative w-full max-w-2xl mx-auto aspect-video bg-black rounded-xl overflow-hidden border border-white/10 transition-all duration-300">
                     <video id="agoraLocalPreviewVideo" autoplay muted playsinline class="w-full h-full object-cover"></video>
                 </div>
 
-                <div id="agoraLivePlaceholder" class="text-center text-gray-400 text-xs py-1">
+                <div id="agoraLivePlaceholder" class="text-center text-gray-400 text-xs py-2">
                     <i class="fa-solid fa-video mr-1.5 text-brand-cyan"></i>
-                    Camera preview starts when you tap Start Live Stream.
+                    Camera preview starts when you tap Go Live.
                 </div>
 
                 <div class="flex flex-wrap gap-3">
@@ -952,25 +1000,61 @@ function renderStudioModeUI(mode) {
             }
         };
         if (ratioSelect) ratioSelect.onchange = applyRatio;
+    } else if (safeMode === 'post') {
+        const activeAuthUser = _zynqraGetAuthUser();
+        const pub = _zynqraGetPublisher(activeAuthUser);
 
-        const liveThumbInput = document.getElementById('liveThumbnailFileInput');
-        if (liveThumbInput) {
-            liveThumbInput.onchange = () => {
-                const f = liveThumbInput.files?.[0];
+        studioContainer.innerHTML = `
+            <div class="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-lg overflow-hidden max-w-xl mx-auto">
+                <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <img src="${_zynqraSafeUrl(pub.avatar, 'https://picsum.photos/seed/user/100/100')}" class="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0" alt="">
+                        <div class="min-w-0">
+                            <div class="text-sm font-bold text-slate-900 truncate">${_zynqraSanitize(pub.name)}</div>
+                            <select id="communityPostVisibilitySelect" class="mt-0.5 text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 rounded-md px-2 py-0.5 focus:outline-none">
+                                <option value="public" selected>Public (Following & Feed)</option>
+                                <option value="followers_only">Followers Only</option>
+                            </select>
+                        </div>
+                    </div>
+                    <button id="publishCommunityPostBtn" type="button" onclick="publishCommunityPost()" class="px-4 py-1.5 rounded-lg bg-[#1877f2] hover:bg-[#166fe5] text-white font-bold text-xs cursor-pointer transition shrink-0">
+                        Publish Post
+                    </button>
+                </div>
+
+                <div class="p-4 space-y-3">
+                    <textarea id="communityPostTextInput" rows="3" placeholder="Write a caption..." class="w-full bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none"></textarea>
+
+                    <label class="block cursor-pointer group">
+                        <div id="communityPostDropzone" class="w-full aspect-[4/5] max-h-[420px] rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center overflow-hidden relative group-hover:border-[#1877f2] transition">
+                            <img id="communityPostPreviewImg" class="hidden w-full h-full object-cover" alt="">
+                            <div id="communityPostEmptyState" class="text-center p-4 space-y-1.5">
+                                <i class="fa-regular fa-image text-2xl text-[#1877f2]"></i>
+                                <div id="communityPostImageLabel" class="text-xs font-semibold text-slate-700">Select photo to post directly</div>
+                                <div class="text-[11px] text-slate-400">Shows in Following feed & Profile</div>
+                            </div>
+                        </div>
+                        <input id="communityPostImageInput" type="file" accept="image/*" class="hidden">
+                    </label>
+                </div>
+            </div>
+        `;
+        const imgInput = document.getElementById('communityPostImageInput');
+        if (imgInput) {
+            imgInput.onchange = () => {
+                const f = imgInput.files?.[0];
                 if (!f) return;
-                const lbl = document.getElementById('liveThumbnailFileLabel');
+                const lbl = document.getElementById('communityPostImageLabel');
                 if (lbl) lbl.textContent = f.name;
-                const prev = document.getElementById('liveThumbnailPreviewImg');
+                const prev = document.getElementById('communityPostPreviewImg');
+                const empty = document.getElementById('communityPostEmptyState');
                 if (prev) {
                     prev.src = URL.createObjectURL(f);
                     prev.classList.remove('hidden');
                 }
+                if (empty) empty.classList.add('hidden');
             };
         }
-    } else if (safeMode === 'post') {
-        // আলাদা কোনো পেজ রেন্ডার করা হবে না
-        studioContainer.innerHTML = '';
-        _zynqraEnsureDirectPostInputExists().click();
     } else {
         studioContainer.innerHTML = '';
     }
@@ -980,13 +1064,14 @@ function renderStudioModeUI(mode) {
 
 window.publishPrivateCourseFromStudio = async function () {
     stopAllStudioAudioPreviews();
-    const activeAuthUser = firebase.auth().currentUser || currentUser;
-    if (!activeAuthUser) {
-        showToast('Please sign in first!', 'error');
+    const activeAuthUser = _zynqraGetAuthUser();
+    const database = _zynqraGetDb();
+    if (!activeAuthUser || !database) {
+        if (typeof showToast === 'function') showToast('Please sign in first!', 'error');
         return;
     }
     if (!_zynqraHasActiveYearlyPremium()) {
-        showToast('Yearly Premium (500 BDT / $5) required to create courses.', 'error');
+        if (typeof showToast === 'function') showToast('Yearly Premium (500 BDT / $5) required to create courses.', 'error');
         if (typeof window.openZynqraPremiumModal === 'function') window.openZynqraPremiumModal();
         return;
     }
@@ -998,44 +1083,44 @@ window.publishPrivateCourseFromStudio = async function () {
     const bannerFile = document.getElementById('courseBannerFileInput')?.files?.[0] || null;
 
     if (!title) {
-        showToast('Please enter a course title!', 'error');
+        if (typeof showToast === 'function') showToast('Please enter a course title!', 'error');
         return;
     }
     if (containsNSFWText(title) || containsNSFWText(description)) {
         await _zynqraRecordAutoHiddenContent('courses', null, 'NSFW text in course');
-        showToast('NSFW / Prohibited text blocked & auto-hidden!', 'error');
+        if (typeof showToast === 'function') showToast('NSFW / Prohibited text blocked & auto-hidden!', 'error');
         return;
     }
 
     let bannerUrl = '';
     if (bannerFile) {
         if (bannerFile.size > 10 * 1024 * 1024) {
-            showToast('Banner image must be under 10MB!', 'error');
+            if (typeof showToast === 'function') showToast('Banner image must be under 10MB!', 'error');
             return;
         }
-        showToast('Uploading 16:9 course banner...');
+        if (typeof showToast === 'function') showToast('Uploading 16:9 course banner...');
         bannerUrl = await uploadFileToStorage(bannerFile, 'course_banners');
     } else {
         bannerUrl = `https://picsum.photos/seed/course_${Date.now()}/1280/720`;
     }
 
-    const publisher = getActivePublisherIdentity(activeAuthUser);
+    const publisher = _zynqraGetPublisher(activeAuthUser);
     const courseId = 'crs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     const inviteToken = _zynqraGenerateCourseToken();
     const lessons = firstLesson ? [{ title: firstLesson, urlOrNote: '' }] : [];
 
     try {
-        await db.collection('courses').doc(courseId).set({
+        await database.collection('courses').doc(courseId).set({
             courseId,
             ownerEmail: String(publisher.email || activeAuthUser.email || '').toLowerCase().trim(),
             ownerName: publisher.name,
             channelId: publisher.channelId,
-            title: sanitizeHTML(title),
-            description: sanitizeHTML(description),
+            title: _zynqraSanitize(title),
+            description: _zynqraSanitize(description),
             price: Number.isFinite(price) ? price : 0,
             currency: 'BDT',
             visibility: 'private',
-            bannerUrl: safeUrl(bannerUrl, ''),
+            bannerUrl: _zynqraSafeUrl(bannerUrl, ''),
             inviteToken,
             lessons,
             isHidden: false,
@@ -1047,87 +1132,94 @@ window.publishPrivateCourseFromStudio = async function () {
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(inviteLink).catch(() => {});
         }
-        showToast('Private course published! Invite link copied for Messenger.', 'success');
-        switchPage('profile');
+        if (typeof showToast === 'function') showToast('Private course published! Invite link copied for Messenger.', 'success');
+        if (typeof switchPage === 'function') switchPage('profile');
     } catch (err) {
-        showToast('Failed to publish course: ' + sanitizeHTML(err.message), 'error');
+        if (typeof showToast === 'function') showToast('Failed to publish course: ' + _zynqraSanitize(err.message), 'error');
     }
 };
 
-window.publishCommunityPost = async function (directFile = null) {
+window.publishCommunityPost = async function () {
     stopAllStudioAudioPreviews();
-    const activeAuthUser = firebase.auth().currentUser || currentUser;
-    if (!activeAuthUser) {
-        showToast('Please sign in first!', 'error');
+    const activeAuthUser = _zynqraGetAuthUser();
+    const database = _zynqraGetDb();
+    if (!activeAuthUser || !database) {
+        if (typeof showToast === 'function') showToast('Please sign in first!', 'error');
         return;
     }
+
     const textEl = document.getElementById('communityPostTextInput') || document.querySelector('#page-upload textarea');
     const imgEl = document.getElementById('communityPostImageInput') || document.querySelector('#page-upload input[type="file"][accept*="image"]');
     const visEl = document.getElementById('communityPostVisibilitySelect');
+    const publishBtn = document.getElementById('publishCommunityPostBtn');
+
     const postText = (textEl?.value || '').trim();
-    const imgFile = directFile || imgEl?.files?.[0] || null;
+    const imgFile = imgEl?.files?.[0] || null;
     const visibility = visEl?.value === 'followers_only' ? 'followers_only' : 'public';
     const followersOnly = visibility === 'followers_only';
 
     if (!postText && !imgFile) {
-        showToast('Please add a caption or select a photo!', 'error');
+        if (typeof showToast === 'function') showToast('Please add a caption or select a photo!', 'error');
         return;
     }
 
-    let flaggedNSFW = containsNSFWText(postText);
-    let imageUrl = '';
-
-    if (imgFile) {
-        if (imgFile.size > 10 * 1024 * 1024) {
-            showToast('Image must be under 10MB!', 'error');
-            return;
-        }
-        const tempImg = new Image();
-        const tempObjUrl = URL.createObjectURL(imgFile);
-        await new Promise((resolve) => {
-            tempImg.onload = () => {
-                if (scanImageElementForNSFW(tempImg)) flaggedNSFW = true;
-                URL.revokeObjectURL(tempObjUrl);
-                resolve();
-            };
-            tempImg.onerror = () => {
-                URL.revokeObjectURL(tempObjUrl);
-                resolve();
-            };
-            tempImg.src = tempObjUrl;
-        });
-
-        showToast('Uploading post photo to Cloudinary...');
-        imageUrl = await uploadFileToStorage(imgFile, 'posts');
-    }
-
-    const publisher = getActivePublisherIdentity(activeAuthUser);
-    const postPayload = {
-        content: sanitizeHTML(postText),
-        imageUrl: safeUrl(imageUrl, ''),
-        layoutStyle: 'photo_card',
-        visibility,
-        followersOnly,
-        authorId: activeAuthUser.uid || '',
-        authorEmail: publisher.email,
-        authorName: publisher.name,
-        authorHandle: publisher.handle,
-        authorAvatar: publisher.avatar,
-        channelId: publisher.channelId,
-        likesCount: 0,
-        commentsCount: 0,
-        reportCount: 0,
-        isHidden: flaggedNSFW,
-        moderationStatus: flaggedNSFW ? 'flagged_auto_hidden' : 'clean',
-        hiddenBy: flaggedNSFW ? 'system_nsfw' : null,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    };
+    if (publishBtn) publishBtn.disabled = true;
 
     try {
-        const docRef = await db.collection('posts').add(postPayload);
+        let flaggedNSFW = containsNSFWText(postText);
+        let imageUrl = '';
+
+        if (imgFile) {
+            if (imgFile.size > 10 * 1024 * 1024) {
+                if (typeof showToast === 'function') showToast('Image must be under 10MB!', 'error');
+                return;
+            }
+            const tempImg = new Image();
+            const tempObjUrl = URL.createObjectURL(imgFile);
+            await new Promise((resolve) => {
+                tempImg.onload = () => {
+                    if (scanImageElementForNSFW(tempImg)) flaggedNSFW = true;
+                    URL.revokeObjectURL(tempObjUrl);
+                    resolve();
+                };
+                tempImg.onerror = () => {
+                    URL.revokeObjectURL(tempObjUrl);
+                    resolve();
+                };
+                tempImg.src = tempObjUrl;
+            });
+
+            if (typeof showToast === 'function') showToast('Uploading post photo to Cloudinary...');
+            imageUrl = await uploadFileToStorage(imgFile, 'posts');
+        }
+
+        const publisher = _zynqraGetPublisher(activeAuthUser);
+        const postPayload = {
+            content: _zynqraSanitize(postText),
+            imageUrl: _zynqraSafeUrl(imageUrl, ''),
+            layoutStyle: 'photo_card',
+            visibility,
+            followersOnly,
+            showInFollowing: true,
+            authorId: activeAuthUser.uid || '',
+            authorEmail: publisher.email,
+            authorName: publisher.name,
+            authorHandle: publisher.handle,
+            authorAvatar: publisher.avatar,
+            channelId: publisher.channelId,
+            likesCount: 0,
+            commentsCount: 0,
+            reportCount: 0,
+            isHidden: flaggedNSFW,
+            moderationStatus: flaggedNSFW ? 'flagged_auto_hidden' : 'clean',
+            hiddenBy: flaggedNSFW ? 'system_nsfw' : null,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
+
+        const docRef = await database.collection('posts').add(postPayload);
         if (flaggedNSFW) {
             await _zynqraRecordAutoHiddenContent('posts', docRef.id, 'NSFW post text or image');
-            showToast('Post auto-hidden for NSFW review. Admin notified.', 'error');
+            if (typeof showToast === 'function') showToast('Post auto-hidden for NSFW review. Admin notified.', 'error');
             return;
         }
 
@@ -1144,10 +1236,14 @@ window.publishCommunityPost = async function (directFile = null) {
         if (lbl) lbl.textContent = 'Select photo to post directly';
 
         _zynqraRefreshFeedsAfterPublish('post', { id: docRef.id, ...postPayload });
-        showToast(followersOnly ? 'Followers-only photo post published!' : 'Public photo post published!');
-        if (typeof switchPage === 'function') switchPage('home');
+        if (typeof showToast === 'function') {
+            showToast(followersOnly ? 'Followers-only photo post published!' : 'Photo post published to Following & Feed!');
+        }
+        if (typeof switchPage === 'function') switchPage('following');
     } catch (err) {
-        showToast('Failed to publish post: ' + sanitizeHTML(err.message), 'error');
+        if (typeof showToast === 'function') showToast('Failed to publish post: ' + _zynqraSanitize(err.message), 'error');
+    } finally {
+        if (publishBtn) publishBtn.disabled = false;
     }
 };
 
@@ -1161,13 +1257,6 @@ function setupStudioModeSwitcher() {
             btn.addEventListener('click', () => {
                 stopAllStudioAudioPreviews();
                 const mode = btn.getAttribute('data-studio-mode') || 'video';
-                if (mode === 'post') {
-                    _zynqraCurrentStudioMode = 'post';
-                    _zynqraSetSingleActiveModeButton('post');
-                    _zynqraSyncNextButtonState();
-                    _zynqraEnsureDirectPostInputExists().click();
-                    return;
-                }
                 renderStudioModeUI(mode);
             });
         });
@@ -1178,9 +1267,7 @@ async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
     if (!file) throw new Error('No file provided for upload');
 
     const contentType = String(file.type || '').toLowerCase();
-    const ext = String(file.name || '').toLowerCase().split('.').pop();
-    const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/') || contentType.startsWith('audio/') ||
-        ['mp4', 'mov', 'webm', 'mkv', '3gp', 'm4v', 'mp3', 'wav', 'aac', 'm4a', 'ogg', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'].includes(ext);
+    const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/') || contentType.startsWith('audio/');
 
     // [CLOUDINARY UPLOAD HOOK] --------------------------------------------
     if (isMedia && typeof uploadToCloudinaryDirect === 'function') {
@@ -1235,11 +1322,12 @@ function setupUploadForm() {
         e.preventDefault();
         e.stopImmediatePropagation();
         stopAllStudioAudioPreviews();
-        if (!checkRateLimit(800)) return;
+        if (typeof checkRateLimit === 'function' && !checkRateLimit(800)) return;
 
-        const activeAuthUser = firebase.auth().currentUser || currentUser;
-        if (!activeAuthUser) {
-            showToast('Please sign in first to publish!', 'error');
+        const activeAuthUser = _zynqraGetAuthUser();
+        const database = _zynqraGetDb();
+        if (!activeAuthUser || !database) {
+            if (typeof showToast === 'function') showToast('Please sign in first to publish!', 'error');
             return;
         }
 
@@ -1256,19 +1344,19 @@ function setupUploadForm() {
         const soundFile = soundFileInput?.files?.[0] || null;
 
         if (!rawTitle) {
-            showToast('Please enter a title!', 'error');
+            if (typeof showToast === 'function') showToast('Please enter a title!', 'error');
             return;
         }
         if (!videoFile) {
-            showToast('Please select a video file!', 'error');
+            if (typeof showToast === 'function') showToast('Please select a video file!', 'error');
             return;
         }
         if (videoFile.size > 500 * 1024 * 1024) {
-            showToast('Video file size must be under 500MB!', 'error');
+            if (typeof showToast === 'function') showToast('Video file size must be under 500MB!', 'error');
             return;
         }
 
-        showToast('Scanning media safety & uploading to Cloudinary...');
+        if (typeof showToast === 'function') showToast('Scanning media safety & uploading to Cloudinary...');
         let flaggedNSFW = containsNSFWText(rawTitle);
         let nsfwReason = flaggedNSFW ? 'NSFW title' : '';
 
@@ -1279,7 +1367,7 @@ function setupUploadForm() {
 
         if (thumbnailFile) {
             if (thumbnailFile.size > 10 * 1024 * 1024) {
-                showToast('Thumbnail image must be under 10MB!', 'error');
+                if (typeof showToast === 'function') showToast('Thumbnail image must be under 10MB!', 'error');
                 return;
             }
             const imgEl = new Image();
@@ -1328,17 +1416,17 @@ function setupUploadForm() {
                 thumbnailUrl = `https://picsum.photos/seed/${Date.now()}/640/360`;
             }
 
-            const publisher = getActivePublisherIdentity(activeAuthUser);
-            const cleanTitle = sanitizeHTML(rawTitle);
+            const publisher = _zynqraGetPublisher(activeAuthUser);
+            const cleanTitle = _zynqraSanitize(rawTitle);
             const cleanCategory = getSafeVideoCategory(rawCategory);
             const isShortFlag = selectedMode === 'short';
 
             const videoDoc = {
                 title: cleanTitle,
                 category: cleanCategory,
-                videoUrl: safeUrl(videoUrl, ''),
-                soundUrl: safeUrl(soundUrl, ''),
-                thumbnailUrl: safeUrl(thumbnailUrl, `https://picsum.photos/seed/${Date.now()}/640/360`),
+                videoUrl: _zynqraSafeUrl(videoUrl, ''),
+                soundUrl: _zynqraSafeUrl(soundUrl, ''),
+                thumbnailUrl: _zynqraSafeUrl(thumbnailUrl, `https://picsum.photos/seed/${Date.now()}/640/360`),
                 uploaderEmail: publisher.email,
                 uploaderName: publisher.name,
                 uploaderHandle: publisher.handle,
@@ -1358,7 +1446,7 @@ function setupUploadForm() {
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             };
 
-            const docRef = await db.collection('videos').add(videoDoc);
+            const docRef = await database.collection('videos').add(videoDoc);
 
             stopAllStudioAudioPreviews();
             uploadForm.reset();
@@ -1371,17 +1459,19 @@ function setupUploadForm() {
                     title: cleanTitle,
                     isShort: isShortFlag
                 });
-                showToast('Upload auto-hidden for NSFW review. Admin notified.', 'error');
+                if (typeof showToast === 'function') showToast('Upload auto-hidden for NSFW review. Admin notified.', 'error');
                 return;
             }
 
             _zynqraRefreshFeedsAfterPublish(isShortFlag ? 'short' : 'video', { id: docRef.id, ...videoDoc });
-            showToast(isShortFlag ? 'Short published successfully!' : 'Video published successfully!');
+            if (typeof showToast === 'function') {
+                showToast(isShortFlag ? 'Short published successfully!' : 'Video published successfully!');
+            }
             if (typeof switchPage === 'function') {
                 switchPage(isShortFlag ? 'shorts' : 'home');
             }
         } catch (err) {
-            showToast('Upload failed: ' + sanitizeHTML(err.message), 'error');
+            if (typeof showToast === 'function') showToast('Upload failed: ' + _zynqraSanitize(err.message), 'error');
         } finally {
             stopAllStudioAudioPreviews();
             if (submitBtn) submitBtn.disabled = false;
@@ -1407,9 +1497,10 @@ function setupAgoraLiveEngine() {
         isBroadcasting: false,
         startBroadcast: async function () {
             stopAllStudioAudioPreviews();
-            const activeAuthUser = firebase.auth().currentUser || currentUser;
-            if (!activeAuthUser) {
-                showToast('Please sign in first to go live!', 'error');
+            const activeAuthUser = _zynqraGetAuthUser();
+            const database = _zynqraGetDb();
+            if (!activeAuthUser || !database) {
+                if (typeof showToast === 'function') showToast('Please sign in first to go live!', 'error');
                 return;
             }
             const titleEl = document.getElementById('liveStreamTitleInput');
@@ -1440,7 +1531,7 @@ function setupAgoraLiveEngine() {
                         throw new Error('Camera/Mic permission denied in browser settings.');
                     }
                 }
-                localStream = stream;
+                window.localStream = stream;
 
                 const camFrame = document.getElementById('agoraCameraFrame');
                 if (camFrame) {
@@ -1467,11 +1558,11 @@ function setupAgoraLiveEngine() {
                     thumbnailUrl = await uploadFileToStorage(thumbFile, 'live_thumbnails');
                 }
 
-                const publisher = getActivePublisherIdentity(activeAuthUser);
-                const liveDocRef = await db.collection('liveStreams').add({
-                    title: sanitizeHTML(liveTitle),
+                const publisher = _zynqraGetPublisher(activeAuthUser);
+                const liveDocRef = await database.collection('liveStreams').add({
+                    title: _zynqraSanitize(liveTitle),
                     aspectRatio,
-                    thumbnailUrl: safeUrl(thumbnailUrl, ''),
+                    thumbnailUrl: _zynqraSafeUrl(thumbnailUrl, ''),
                     hostEmail: publisher.email,
                     hostName: publisher.name,
                     hostAvatar: publisher.avatar,
@@ -1511,9 +1602,9 @@ function setupAgoraLiveEngine() {
                         snap.forEach(doc => {
                             const v = doc.data() || {};
                             const avatarHtml = v.avatar
-                                ? `<img src="${safeUrl(v.avatar, '')}" class="w-6 h-6 rounded-full object-cover">`
+                                ? `<img src="${_zynqraSafeUrl(v.avatar, '')}" class="w-6 h-6 rounded-full object-cover">`
                                 : `<div class="w-6 h-6 rounded-full bg-brand-cyan/20 text-brand-cyan flex items-center justify-center text-[10px] font-bold">${(v.name || 'U')[0]}</div>`;
-                            items.push(`<div class="flex items-center gap-2">${avatarHtml}<span class="truncate">${sanitizeHTML(v.name || 'Viewer')}</span></div>`);
+                            items.push(`<div class="flex items-center gap-2">${avatarHtml}<span class="truncate">${_zynqraSanitize(v.name || 'Viewer')}</span></div>`);
                         });
                         listEl.innerHTML = items.join('') || '<div class="text-gray-500">No viewers yet</div>';
                     }
@@ -1531,7 +1622,7 @@ function setupAgoraLiveEngine() {
                     const rows = [];
                     snap.forEach(doc => {
                         const c = doc.data() || {};
-                        rows.push(`<div class="bg-dark-800/80 rounded-lg px-2.5 py-1.5"><span class="font-bold text-brand-cyan">${sanitizeHTML(c.authorName || 'User')}:</span> <span>${sanitizeHTML(c.text || '')}</span></div>`);
+                        rows.push(`<div class="bg-dark-800/80 rounded-lg px-2.5 py-1.5"><span class="font-bold text-brand-cyan">${_zynqraSanitize(c.authorName || 'User')}:</span> <span>${_zynqraSanitize(c.text || '')}</span></div>`);
                     });
                     feedEl.innerHTML = rows.join('') || '<div class="text-gray-500">No live comments yet</div>';
                 }, () => {});
@@ -1546,33 +1637,37 @@ function setupAgoraLiveEngine() {
                     if (timerEl) timerEl.textContent = `${hrs}:${mins}:${secs}`;
                 }, 1000);
 
-                showToast(flaggedTitle ? 'Live started in auto-hidden moderation mode!' : 'You are now LIVE!');
+                if (typeof showToast === 'function') {
+                    showToast(flaggedTitle ? 'Live started in auto-hidden moderation mode!' : 'You are now LIVE!');
+                }
             } catch (err) {
                 document.getElementById('startAgoraLiveBtn')?.classList.remove('hidden');
                 document.getElementById('stopAgoraLiveBtn')?.classList.add('hidden');
-                showToast('Could not access camera/microphone: ' + sanitizeHTML(err.message), 'error');
+                if (typeof showToast === 'function') showToast('Could not access camera/microphone: ' + _zynqraSanitize(err.message), 'error');
             }
         },
         sendLike: async function () {
-            if (!activeLiveDocId) return;
-            await db.collection('liveStreams').doc(activeLiveDocId).update({
+            const database = _zynqraGetDb();
+            if (!activeLiveDocId || !database) return;
+            await database.collection('liveStreams').doc(activeLiveDocId).update({
                 likesCount: firebase.firestore.FieldValue.increment(1)
             }).catch(() => {});
         },
         sendComment: async function () {
-            if (!activeLiveDocId) return;
+            const database = _zynqraGetDb();
+            if (!activeLiveDocId || !database) return;
             const input = document.getElementById('liveCommentInput');
             const text = (input?.value || '').trim();
             if (!text) return;
             if (containsNSFWText(text)) {
-                showToast('Comment blocked by NSFW filter.', 'error');
+                if (typeof showToast === 'function') showToast('Comment blocked by NSFW filter.', 'error');
                 return;
             }
-            const activeAuthUser = firebase.auth().currentUser || currentUser;
-            const publisher = activeAuthUser ? getActivePublisherIdentity(activeAuthUser) : { name: 'Viewer' };
-            await db.collection('liveStreams').doc(activeLiveDocId).collection('comments').add({
+            const activeAuthUser = _zynqraGetAuthUser();
+            const publisher = _zynqraGetPublisher(activeAuthUser);
+            await database.collection('liveStreams').doc(activeLiveDocId).collection('comments').add({
                 authorName: publisher.name,
-                text: sanitizeHTML(text),
+                text: _zynqraSanitize(text),
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             }).catch(() => {});
             if (input) input.value = '';
@@ -1583,17 +1678,19 @@ function setupAgoraLiveEngine() {
                 clearInterval(broadcastTimerInterval);
                 broadcastTimerInterval = null;
             }
-            if (localStream) {
-                localStream.getTracks().forEach(track => track.stop());
-                localStream = null;
+            const stream = window.localStream || (typeof localStream !== 'undefined' ? localStream : null);
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                window.localStream = null;
             }
             const videoEl = document.getElementById('agoraLocalPreviewVideo');
             const placeholderEl = document.getElementById('agoraLivePlaceholder');
             if (videoEl) videoEl.srcObject = null;
             if (placeholderEl) placeholderEl.classList.remove('hidden');
 
-            if (activeLiveDocId) {
-                await db.collection('liveStreams').doc(activeLiveDocId).update({
+            const database = _zynqraGetDb();
+            if (activeLiveDocId && database) {
+                await database.collection('liveStreams').doc(activeLiveDocId).update({
                     isLive: false,
                     endedAt: firebase.firestore.FieldValue.serverTimestamp()
                 }).catch(() => {});
@@ -1604,7 +1701,7 @@ function setupAgoraLiveEngine() {
             document.getElementById('startAgoraLiveBtn')?.classList.remove('hidden');
             document.getElementById('stopAgoraLiveBtn')?.classList.add('hidden');
             document.getElementById('agoraLiveEngagementPanel')?.classList.add('hidden');
-            showToast('Live stream ended.');
+            if (typeof showToast === 'function') showToast('Live stream ended.');
         }
     };
 
@@ -1612,7 +1709,7 @@ function setupAgoraLiveEngine() {
 }
 
 // =========================================================================
-// AUTO-INIT & HOOKS
+// AUTO-INIT & HOOKS (SINGLE ACTIVE TAB + NO COURSE TAB + NEXT/DIRECT POST)
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
     _zynqraInstallStorageGuard();
