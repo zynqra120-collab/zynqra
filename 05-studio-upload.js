@@ -1,5 +1,5 @@
 // =========================================================================
-// 05-studio-upload.js - Creator Studio, Cloudinary Upload, NSFW & Live
+// 05-studio-upload.js - Creator Studio, Cloudinary + Firebase, NSFW & Live
 // =========================================================================
 const NSFW_BLOCKED_TERMS = [
     'porn', 'xxx', 'sex', 'nude', 'naked', 'nsfw', '18+', 'adult', 'erotic',
@@ -117,7 +117,7 @@ async function uploadToCloudinaryDirect(file, folder = 'media', onProgress = nul
 }
 // [CLOUDINARY END] --------------------------------------------------------
 
-// Guard: prevent accidental Firebase Storage (storage/unknown) calls from other scripts
+// Guard: route Firebase Storage media calls to Cloudinary
 function _zynqraInstallStorageGuard() {
     try {
         if (typeof storage === 'undefined' || !storage || typeof storage.ref !== 'function') return;
@@ -462,24 +462,8 @@ function _zynqraIsSafeMediaUrl(u) {
 }
 
 // =========================================================================
-// AUTO-HIDE, ADMIN NOTIFICATION & 10-USER REPORT SYSTEM (Anti-Hack Guarded)
+// AUTO-HIDE, ADMIN NOTIFICATION & 10-USER REPORT SYSTEM (Firebase)
 // =========================================================================
-async function _zynqraNotifyModerationEdge(payload) {
-    const endpoint = window.ZYNQRA_MODERATION_WORKER || (typeof ZYNQRA_CLOUD_UPLOAD_WORKER !== 'undefined' ? ZYNQRA_CLOUD_UPLOAD_WORKER : '');
-    if (!endpoint || !String(endpoint).startsWith('https://')) return;
-    try {
-        await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                action: 'nsfw_auto_hide',
-                ...payload,
-                timestamp: Date.now()
-            })
-        });
-    } catch (_) {}
-}
-
 async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, extra = {}) {
     const activeAuthUser = _zynqraGetAuthUser();
     const publisher = _zynqraGetPublisher(activeAuthUser);
@@ -523,8 +507,6 @@ async function _zynqraRecordAutoHiddenContent(collectionName, docId, reason, ext
             });
         }
     } catch (_) {}
-
-    await _zynqraNotifyModerationEdge(modPayload);
 }
 
 window.reportContentByUser = async function (collectionName, docId, reason = 'User report') {
@@ -814,9 +796,7 @@ function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
 
 function _zynqraOpenGalleryForMode(mode) {
     const uploadPage = document.getElementById('page-upload');
-    if (!uploadPage) return;
-
-    if (mode === 'live') return;
+    if (!uploadPage || mode === 'live') return;
 
     if (mode === 'post') {
         const postInput = document.getElementById('communityPostImageInput') ||
@@ -1137,7 +1117,7 @@ window.publishPrivateCourseFromStudio = async function () {
             if (typeof showToast === 'function') showToast('Banner image must be under 10MB!', 'error');
             return;
         }
-        if (typeof showToast === 'function') showToast('Uploading 16:9 course banner...');
+        if (typeof showToast === 'function') showToast('Uploading 16:9 course banner to Cloudinary...');
         bannerUrl = await uploadFileToStorage(bannerFile, 'course_banners');
     } else {
         bannerUrl = `https://picsum.photos/seed/course_${Date.now()}/1280/720`;
@@ -1305,53 +1285,21 @@ function setupStudioModeSwitcher() {
     }
 }
 
+// Cloudinary-only media uploader (Firebase handles Firestore metadata)
 async function uploadFileToStorage(file, folder = 'videos', onProgress = null) {
     if (!file) throw new Error('No file provided for upload');
 
     const contentType = String(file.type || '').toLowerCase();
     const isMedia = contentType.startsWith('video/') || contentType.startsWith('image/') || contentType.startsWith('audio/');
 
-    // [CLOUDINARY UPLOAD HOOK] --------------------------------------------
     if (isMedia && typeof uploadToCloudinaryDirect === 'function') {
         const cloudUrl = await uploadToCloudinaryDirect(file, folder, onProgress);
         if (cloudUrl && _zynqraIsSafeMediaUrl(cloudUrl)) {
             return cloudUrl;
         }
-        throw new Error('Cloudinary did not return a valid media URL');
-    }
-    // ---------------------------------------------------------------------
-
-    const safeFileName = `${Date.now()}_${Math.random().toString(36).substring(2, 8)}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const objectKey = `${folder}/${safeFileName}`;
-
-    if (typeof ZYNQRA_CLOUD_UPLOAD_WORKER !== 'undefined' && ZYNQRA_CLOUD_UPLOAD_WORKER && ZYNQRA_CLOUD_UPLOAD_WORKER.startsWith('https://')) {
-        const presignRes = await fetch(ZYNQRA_CLOUD_UPLOAD_WORKER, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key: objectKey, contentType, fileName: file.name, folder })
-        });
-        if (presignRes.ok) {
-            const presignData = await presignRes.json();
-            const uploadUrl = presignData.uploadUrl || presignData.presignedUrl || presignData.url;
-            const publicUrl = presignData.publicUrl || presignData.fileUrl || presignData.cdnUrl;
-            if (uploadUrl) {
-                await new Promise((resolve, reject) => {
-                    const xhr = new XMLHttpRequest();
-                    xhr.open('PUT', uploadUrl, true);
-                    xhr.setRequestHeader('Content-Type', contentType || 'application/octet-stream');
-                    xhr.upload.onprogress = (e) => {
-                        if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
-                    };
-                    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`R2 PUT ${xhr.status}`)));
-                    xhr.onerror = () => reject(new Error('R2 network error'));
-                    xhr.send(file);
-                });
-                if (publicUrl && _zynqraIsSafeMediaUrl(publicUrl)) return publicUrl;
-            }
-        }
     }
 
-    throw new Error('Media upload failed. Please check Cloudinary Unsigned Preset (Zynqra_unsigned).');
+    throw new Error('Cloudinary upload failed. Check cloudName and unsigned preset (Zynqra_unsigned).');
 }
 window.uploadFileToStorage = uploadFileToStorage;
 
