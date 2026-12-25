@@ -36,11 +36,12 @@ async function uploadToCloudinaryDirect(file, folder = 'media', onProgress = nul
         formData.append('folder', `zynqra/${folder}`);
 
         const xhr = new XMLHttpRequest();
+        xhr.timeout = 180000;
         xhr.open('POST', endpoint, true);
 
         xhr.upload.onprogress = (e) => {
             if (e.lengthComputable && typeof onProgress === 'function') {
-                onProgress(Math.round((e.loaded / e.total) * 100));
+                onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
             }
         };
 
@@ -59,6 +60,7 @@ async function uploadToCloudinaryDirect(file, folder = 'media', onProgress = nul
         };
 
         xhr.onerror = () => reject(new Error('Network error during Cloudinary upload'));
+        xhr.ontimeout = () => reject(new Error('Cloudinary upload timed out'));
         xhr.send(formData);
     });
 
@@ -127,6 +129,7 @@ function _zynqraInstallStorageGuard() {
 
 let _zynqraActiveStudioAudio = null;
 let _zynqraCurrentStudioMode = 'video';
+let _zynqraStudioMuted = false;
 
 function stopAllStudioAudioPreviews() {
     try {
@@ -159,23 +162,105 @@ function stopAllStudioAudioPreviews() {
 }
 window.stopAllStudioAudioPreviews = stopAllStudioAudioPreviews;
 
+function _zynqraEnsureSoundInputExists() {
+    let soundInput = document.getElementById('soundFileInput') || document.getElementById('audioFileInput');
+    if (!soundInput) {
+        soundInput = document.createElement('input');
+        soundInput.type = 'file';
+        soundInput.id = 'soundFileInput';
+        soundInput.accept = 'audio/*';
+        soundInput.className = 'hidden';
+        const uploadPage = document.getElementById('page-upload') || document.body;
+        uploadPage.appendChild(soundInput);
+    }
+    return soundInput;
+}
+
+function _zynqraSyncPreviewMediaAudio() {
+    const uploadPage = document.getElementById('page-upload');
+    if (!uploadPage) return;
+
+    uploadPage.querySelectorAll('video').forEach((vid) => {
+        if (vid.id === 'agoraLocalPreviewVideo') return;
+        vid.muted = _zynqraStudioMuted;
+        if (!_zynqraStudioMuted && vid.src) {
+            vid.volume = 1;
+        }
+    });
+
+    if (_zynqraActiveStudioAudio) {
+        _zynqraActiveStudioAudio.muted = _zynqraStudioMuted;
+        if (!_zynqraStudioMuted) {
+            _zynqraActiveStudioAudio.play().catch(() => {});
+        } else {
+            _zynqraActiveStudioAudio.pause();
+        }
+    }
+}
+
 function _zynqraBindAudioPreviewStoppers() {
     const uploadPage = document.getElementById('page-upload') || document;
     if (uploadPage.dataset.zynqraAudioGuardBound) return;
     uploadPage.dataset.zynqraAudioGuardBound = '1';
 
-    uploadPage.addEventListener('change', (e) => {
-        const target = e.target;
-        if (!target || target.tagName !== 'INPUT' || target.type !== 'file') return;
-        stopAllStudioAudioPreviews();
-    }, true);
+    const soundInput = _zynqraEnsureSoundInputExists();
+    if (!soundInput.dataset.zynqraSoundWired) {
+        soundInput.dataset.zynqraSoundWired = '1';
+        soundInput.addEventListener('change', () => {
+            const f = soundInput.files?.[0];
+            if (!f) return;
+            stopAllStudioAudioPreviews();
+            const audioUrl = URL.createObjectURL(f);
+            const audioEl = new Audio(audioUrl);
+            audioEl.loop = true;
+            audioEl.dataset.zynqraStudioPreview = '1';
+            audioEl.muted = _zynqraStudioMuted;
+            _zynqraActiveStudioAudio = audioEl;
+            if (!_zynqraStudioMuted) audioEl.play().catch(() => {});
+            if (typeof showToast === 'function') showToast(`Sound attached: ${f.name}`);
+        });
+    }
 
     uploadPage.addEventListener('click', (e) => {
         const btn = e.target.closest('button, [data-studio-mode], [data-action="back"]');
         if (!btn) return;
-        const txt = (btn.textContent || '').toLowerCase();
+        const txt = (btn.textContent || '').trim().toLowerCase();
+        const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
+
+        if (txt.includes('add sound') || aria.includes('add sound')) {
+            e.preventDefault();
+            e.stopPropagation();
+            soundInput.click();
+            return;
+        }
+
+        if (txt.includes('mute') || aria.includes('mute') || btn.id === 'studioMuteBtn' || btn.id === 'mutePreviewBtn') {
+            e.preventDefault();
+            e.stopPropagation();
+            _zynqraStudioMuted = !_zynqraStudioMuted;
+            _zynqraSyncPreviewMediaAudio();
+            if (typeof showToast === 'function') {
+                showToast(_zynqraStudioMuted ? 'Preview muted' : 'Preview sound ON');
+            }
+            return;
+        }
+
         if (btn.hasAttribute('data-studio-mode') || txt.includes('cancel') || txt.includes('back') || txt.includes('clear') || txt.includes('reset')) {
             stopAllStudioAudioPreviews();
+        }
+    }, true);
+
+    uploadPage.addEventListener('change', (e) => {
+        const target = e.target;
+        if (!target || target.tagName !== 'INPUT' || target.type !== 'file') return;
+        if (target.id === 'videoFileInput' && target.files?.[0]) {
+            const fileUrl = URL.createObjectURL(target.files[0]);
+            uploadPage.querySelectorAll('video').forEach((vid) => {
+                if (vid.id === 'agoraLocalPreviewVideo') return;
+                vid.src = fileUrl;
+                vid.muted = _zynqraStudioMuted;
+                vid.play().catch(() => {});
+            });
         }
     }, true);
 
@@ -565,11 +650,53 @@ function _zynqraEnsureCoverInputExists() {
     return thumbInput;
 }
 
+function _zynqraEnsureLiveThumbnailBar() {
+    const uploadPage = document.getElementById('page-upload');
+    if (!uploadPage) return;
+    if (document.getElementById('liveThumbnailFileInput')) return;
+
+    const liveHeading = Array.from(uploadPage.querySelectorAll('h1,h2,h3,h4,p,div,button'))
+        .find(el => (el.textContent || '').toLowerCase().includes('start live stream'));
+    if (!liveHeading || !liveHeading.parentElement) return;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'zynqraQuickLiveThumbBar';
+    wrap.className = 'my-3 p-3 rounded-xl bg-dark-800 border border-white/10 space-y-2';
+    wrap.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label class="flex items-center gap-2 text-xs text-gray-200 bg-dark-900 border border-white/10 px-3 py-2 rounded-lg cursor-pointer">
+                <i class="fa-regular fa-image text-brand-cyan"></i>
+                <span id="liveThumbnailFileLabel">Live Thumbnail যুক্ত করুন</span>
+                <input id="liveThumbnailFileInput" type="file" accept="image/*" class="hidden">
+            </label>
+            <input id="liveThumbnailUrlInput" type="url" placeholder="Or paste Live Thumbnail URL..." class="w-full bg-dark-900 border border-white/10 rounded-lg px-3 py-2 text-xs text-white">
+        </div>
+        <img id="liveThumbnailPreviewImg" class="hidden w-full aspect-video object-cover rounded-lg border border-white/10" alt="">
+    `;
+    liveHeading.parentElement.insertBefore(wrap, liveHeading);
+
+    const fi = document.getElementById('liveThumbnailFileInput');
+    if (fi) {
+        fi.onchange = () => {
+            const f = fi.files?.[0];
+            if (!f) return;
+            const lbl = document.getElementById('liveThumbnailFileLabel');
+            if (lbl) lbl.textContent = f.name;
+            const prev = document.getElementById('liveThumbnailPreviewImg');
+            if (prev) {
+                prev.src = URL.createObjectURL(f);
+                prev.classList.remove('hidden');
+            }
+        };
+    }
+}
+
 function _zynqraEnsureCourseTabAndNextHandler() {
     const uploadPage = document.getElementById('page-upload');
     if (!uploadPage) return;
     _zynqraBindAudioPreviewStoppers();
     _zynqraEnsureCoverInputExists();
+    _zynqraEnsureLiveThumbnailBar();
 
     const modeBar = _zynqraFindStudioModeBar();
     if (modeBar) {
@@ -1103,7 +1230,7 @@ function setupUploadForm() {
         const categoryInput = document.getElementById('videoCategoryInput');
         const videoFileInput = document.getElementById('videoFileInput');
         const thumbnailFileInput = _zynqraEnsureCoverInputExists();
-        const soundFileInput = document.getElementById('soundFileInput') || document.getElementById('audioFileInput');
+        const soundFileInput = _zynqraEnsureSoundInputExists();
 
         const rawTitle = (titleInput?.value || '').trim();
         const rawCategory = categoryInput?.value || 'lifestyle';
