@@ -646,8 +646,8 @@ function _zynqraFindNextButton() {
     if (!uploadPage) return null;
     const btns = Array.from(uploadPage.querySelectorAll('button'));
     return btns.find(b => {
-        const txt = (b.textContent || '').toLowerCase();
-        return txt.includes('next') || txt.includes('publish post') || txt.includes('direct post') || txt.includes('ডাইরেক্ট পোস্ট');
+        const txt = (b.textContent || '').trim().toLowerCase();
+        return txt === 'next' || txt.startsWith('next ') || txt === 'direct post' || txt === 'publish post' || txt === 'ডাইরেক্ট পোস্ট';
     });
 }
 
@@ -1168,15 +1168,25 @@ window.publishCommunityPost = async function () {
     }
 
     const uploadPage = document.getElementById('page-upload');
-    const textEl = document.getElementById('communityPostTextInput') || uploadPage?.querySelector('textarea');
-    const imgEl = document.getElementById('communityPostImageInput') ||
-        Array.from(uploadPage?.querySelectorAll('input[type="file"]') || []).find(inp => inp.files && inp.files.length > 0) ||
-        uploadPage?.querySelector('input[type="file"][accept*="image"]');
+    const textEl = document.getElementById('communityPostTextInput') ||
+        document.getElementById('videoTitleInput') ||
+        uploadPage?.querySelector('textarea');
+
+    const postImgEl = document.getElementById('communityPostImageInput');
+    const thumbImgEl = document.getElementById('thumbnailFileInput');
+    const vidEl = document.getElementById('videoFileInput');
+    const fallbackImgEl = Array.from(uploadPage?.querySelectorAll('input[type="file"]') || [])
+        .find(inp => inp.files && inp.files.length > 0 && String(inp.files[0]?.type || '').startsWith('image/'));
+
+    const imgFile = postImgEl?.files?.[0] ||
+        thumbImgEl?.files?.[0] ||
+        fallbackImgEl?.files?.[0] ||
+        (vidEl?.files?.[0] && String(vidEl.files[0]?.type || '').startsWith('image/') ? vidEl.files[0] : null);
+
     const visEl = document.getElementById('communityPostVisibilitySelect');
     const publishBtn = document.getElementById('publishCommunityPostBtn');
 
     const postText = (textEl?.value || '').trim();
-    const imgFile = imgEl?.files?.[0] || null;
     const visibility = visEl?.value === 'followers_only' ? 'followers_only' : 'public';
     const followersOnly = visibility === 'followers_only';
 
@@ -1246,7 +1256,8 @@ window.publishCommunityPost = async function () {
         }
 
         if (textEl) textEl.value = '';
-        if (imgEl) imgEl.value = '';
+        if (postImgEl) postImgEl.value = '';
+        if (thumbImgEl) thumbImgEl.value = '';
         const prev = document.getElementById('communityPostPreviewImg');
         const empty = document.getElementById('communityPostEmptyState');
         if (prev) {
