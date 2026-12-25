@@ -675,6 +675,7 @@ function _zynqraSyncNextButtonState() {
 
     if (_zynqraCurrentStudioMode === 'post') {
         nextBtn.textContent = 'Direct Post';
+        nextBtn.classList.remove('hidden');
         nextBtn.disabled = false;
         nextBtn.style.backgroundColor = '#1877f2';
         nextBtn.style.color = '#ffffff';
@@ -682,7 +683,13 @@ function _zynqraSyncNextButtonState() {
         return;
     }
 
+    if (_zynqraCurrentStudioMode === 'live') {
+        nextBtn.classList.add('hidden');
+        return;
+    }
+
     nextBtn.textContent = 'Next';
+    nextBtn.classList.remove('hidden');
     const vInput = document.getElementById('videoFileInput');
     const hasFile = Boolean(vInput && vInput.files && vInput.files.length > 0);
     if (hasFile) {
@@ -805,6 +812,26 @@ function _zynqraRefreshFeedsAfterPublish(type, payload = {}) {
     } catch (_) {}
 }
 
+function _zynqraOpenGalleryForMode(mode) {
+    const uploadPage = document.getElementById('page-upload');
+    if (!uploadPage) return;
+
+    if (mode === 'live') return;
+
+    if (mode === 'post') {
+        const postInput = document.getElementById('communityPostImageInput') ||
+            uploadPage.querySelector('input[type="file"][accept*="image"]');
+        if (postInput) {
+            postInput.click();
+            return;
+        }
+    }
+
+    const vidInput = document.getElementById('videoFileInput') ||
+        uploadPage.querySelector('input[type="file"][accept*="video"]');
+    if (vidInput) vidInput.click();
+}
+
 function _zynqraEnsureCourseTabAndNextHandler() {
     const uploadPage = document.getElementById('page-upload');
     if (!uploadPage) return;
@@ -830,7 +857,7 @@ function _zynqraEnsureCourseTabAndNextHandler() {
                 const txt = (btn.textContent || '').trim().toLowerCase();
                 const mode = btn.getAttribute('data-studio-mode') ||
                     (txt.includes('short') ? 'short' : txt.includes('live') ? 'live' : txt.includes('post') ? 'post' : 'video');
-                renderStudioModeUI(mode);
+                renderStudioModeUI(mode, { openGallery: true });
             });
         });
     }
@@ -880,6 +907,14 @@ function _zynqraEnsureCourseTabAndNextHandler() {
             if (!btn) return;
             const txt = (btn.textContent || '').toLowerCase();
             if (txt.includes('choose from gallery') || txt.includes('select a video')) {
+                if (_zynqraCurrentStudioMode === 'post') {
+                    const postInput = document.getElementById('communityPostImageInput');
+                    if (postInput) {
+                        e.preventDefault();
+                        postInput.click();
+                        return;
+                    }
+                }
                 const videoEl = document.getElementById('videoFileInput');
                 if (videoEl) {
                     e.preventDefault();
@@ -896,7 +931,7 @@ function _zynqraEnsureCourseTabAndNextHandler() {
     _zynqraSyncNextButtonState();
 }
 
-function renderStudioModeUI(mode) {
+function renderStudioModeUI(mode, opts = {}) {
     stopAllStudioAudioPreviews();
     const safeMode = mode === 'course' ? 'video' : mode;
     _zynqraCurrentStudioMode = safeMode;
@@ -1018,7 +1053,7 @@ function renderStudioModeUI(mode) {
                         </div>
                     </div>
                     <button id="publishCommunityPostBtn" type="button" onclick="publishCommunityPost()" class="px-4 py-1.5 rounded-lg bg-[#1877f2] hover:bg-[#166fe5] text-white font-bold text-xs cursor-pointer transition shrink-0">
-                        Publish Post
+                        Direct Post
                     </button>
                 </div>
 
@@ -1060,6 +1095,10 @@ function renderStudioModeUI(mode) {
     }
     _zynqraEnsureLiveThumbnailBar();
     _zynqraSyncNextButtonState();
+
+    if (opts.openGallery && (safeMode === 'video' || safeMode === 'short' || safeMode === 'post')) {
+        setTimeout(() => _zynqraOpenGalleryForMode(safeMode), 80);
+    }
 }
 
 window.publishPrivateCourseFromStudio = async function () {
@@ -1148,8 +1187,11 @@ window.publishCommunityPost = async function () {
         return;
     }
 
-    const textEl = document.getElementById('communityPostTextInput') || document.querySelector('#page-upload textarea');
-    const imgEl = document.getElementById('communityPostImageInput') || document.querySelector('#page-upload input[type="file"][accept*="image"]');
+    const uploadPage = document.getElementById('page-upload');
+    const textEl = document.getElementById('communityPostTextInput') || uploadPage?.querySelector('textarea');
+    const imgEl = document.getElementById('communityPostImageInput') ||
+        Array.from(uploadPage?.querySelectorAll('input[type="file"]') || []).find(inp => inp.files && inp.files.length > 0) ||
+        uploadPage?.querySelector('input[type="file"][accept*="image"]');
     const visEl = document.getElementById('communityPostVisibilitySelect');
     const publishBtn = document.getElementById('publishCommunityPostBtn');
 
@@ -1257,7 +1299,7 @@ function setupStudioModeSwitcher() {
             btn.addEventListener('click', () => {
                 stopAllStudioAudioPreviews();
                 const mode = btn.getAttribute('data-studio-mode') || 'video';
-                renderStudioModeUI(mode);
+                renderStudioModeUI(mode, { openGallery: true });
             });
         });
     }
